@@ -1,0 +1,23 @@
+# deps / build
+node_modules/
+.nuxt/
+.output/
+dist/
+.nitro/
+.cache/
+
+# data / models (never commit)
+data/
+*.parquet
+Qwen3.5-9B/
+Qwen3.5-9B.zip
+*.duckdb
+*.ducklake*
+
+# hermes local workspace (plans etc.)
+.hermes/
+
+# local
+.env
+.DS_Store
+*.log
