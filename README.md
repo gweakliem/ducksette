@@ -4,6 +4,23 @@ A stateless, publishable data browser for DuckDB — "what Datasette does for SQ
 
 See `ducksette-design.md` for the design notes and `notes/spike-1-results.md` for milestone 1 measurements.
 
+## Prerequisites
+
+Node.js 24+ and pnpm 12. Install pnpm with one of:
+
+```bash
+# standalone binary (no Node needed for pnpm itself; recommended on macOS/Linux)
+curl -fsSL https://get.pnpm.io/install.sh | sh -
+
+# or via npm (Node 22.13+)
+npx get-pnpm
+
+# or as a global npm package
+npm install -g pnpm@latest
+```
+
+If you already have pnpm 11.10+, upgrade with `pnpm self-update`. Verify with `pnpm --version` (12.x). See https://pnpm.io/installation for Windows and Docker options.
+
 ## Milestone 1 quick start
 
 ```bash
