@@ -1,0 +1,20 @@
+{
+  "siteTitle": "ducksette",
+  "datasets": [
+    {
+      "id": "nyc-taxi",
+      "title": "NYC TLC Yellow Taxi",
+      "description": "Monthly yellow taxi trip records published by the NYC Taxi & Limousine Commission.",
+      "tables": [
+        {
+          "name": "yellow_trips_2024_01",
+          "title": "Yellow trips, January 2024",
+          "source": "http://localhost:8787/taxi/yellow_tripdata_2024-01.parquet",
+          "format": "parquet",
+          "facets": ["payment_type", "passenger_count", "PULocationID"],
+          "sortable": ["tpep_pickup_datetime", "trip_distance", "fare_amount"]
+        }
+      ]
+    }
+  ]
+}
