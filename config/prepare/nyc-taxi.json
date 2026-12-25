@@ -1,0 +1,16 @@
+{
+  "dataset": "nyc-taxi",
+  "base_url": "https://pub-76caa2ddfbf34e93ae1e924bc8564c87.r2.dev/prepared",
+  "out": "data/prepared",
+  "tables": [
+    {
+      "name": "yellow_trips_2024_01",
+      "input": "data/taxi/yellow_tripdata_2024-01.parquet",
+      "format": "parquet",
+      "sort_by": ["tpep_pickup_datetime"],
+      "partitions": ["payment_type"],
+      "row_group_size": 122880,
+      "compression": "zstd"
+    }
+  ]
+}

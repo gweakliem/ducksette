@@ -121,7 +121,7 @@ sampled profile is the planned fix. See `notes/spike-5-results.md`.
 ## Milestone 6: canned queries
 
 Canned queries are declared per dataset in `config/datasets.json` (`queries`: `id`, `title`,
-`description`, `sql`, optional `params`, reserved `charts`). Each is addressable at
+`description`, `sql`, optional `params`, `charts`). Each is addressable at
 `/q/<dataset>/<queryId>`; the index page lists them. SQL uses `$name` placeholders for
 parameters; values come from the URL (`?min_fare=50`) and are substituted as SQL literals
 (numbers bare, other values quoted, empty → `NULL`). The page shows a parameter form, the
@@ -129,6 +129,29 @@ effective SQL, timing, a results table (capped at 500 rows in HTML) and `_format
 Validation at config load rejects duplicate ids, undeclared `$params`, and unused params.
 Three NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`).
 See `notes/spike-6-results.md`.
+
+## Milestone 7: prepare CLI
+
+`prepare/` is a Python/uv CLI (`uv run --project prepare ducksette-prepare`, wrapped as
+`pnpm prepare:build` and `pnpm prepare:catalog`) that goes from raw data to a sorted,
+partitioned Parquet layout and a frozen DuckLake catalog in one command:
+
+```bash
+pnpm prepare:build config/prepare/nyc-taxi.json --base-url http://localhost:8787/prepared
+```
+
+The spec (`config/prepare/nyc-taxi.json`) lists the dataset, `base_url`, output directory and
+tables: `name`, `input` (Parquet/CSV/JSON path, glob or list), optional `sort_by`,
+`partitions`, `row_group_size` (default 122880) and `compression` (default zstd). `build`
+writes `<out>/parquet/<table>/...` (Hive-style `col=value/part_0.parquet` when partitioned,
+`ORDER BY` on a single thread so row groups are globally sorted) and then
+`<out>/lake/<dataset>.ducklake` with absolute URLs `${base_url}/parquet/...`, verifying row
+counts. Because DuckLake HEADs each file when it is added, publish the Parquet first (or use
+`--base-url http://localhost:8787/prepared` with `pnpm serve:data`); `ducksette-prepare
+catalog` rebuilds only the catalog after upload or a `base_url` change.
+`pnpm upload:data <dir> <prefix>` now uploads a directory recursively. The demo dataset is
+now built this way: sorted by `tpep_pickup_datetime`, partitioned by `payment_type`, catalog
+at `.../prepared/lake/nyc-taxi.ducklake`. See `notes/prepare-results.md`.
 
 ## Visualizations
 
@@ -159,10 +182,12 @@ app/
   lib/config/             typed dataset config loader
   composables/useDuckDB.ts singleton engine
 config/datasets.json      dataset + table registry (add any dataset here)
+config/prepare/nyc-taxi.json  prepare spec: input, sort, partitions, row group size, base_url
+prepare/                  Python/uv prepare CLI (ducksette_prepare package)
 scripts/build_lake.py     writes a frozen DuckLake catalog (uv + python duckdb 1.5.4)
 scripts/serve-data.ts     local Range/CORS server (with /__stats)
 scripts/check-remote.ts   checks 206 + CORS headers on a remote URL
-scripts/upload-data.ts    S3-API upload (R2 by default)
+scripts/upload-data.ts    S3-API upload of a file or directory tree (R2 by default)
 scripts/put-cors.ts       applies infra/r2-cors.json via S3 PutBucketCors
 infra/r2-cors.json        bucket CORS rules
 notes/                    spike results
@@ -189,3 +214,4 @@ pnpm generate       # static output in .output/public
 - DECIMAL values are converted from Arrow's 128-bit words using the column scale in `engine/wasm.ts` (so `SUMMARIZE`'s `null_percentage` renders as `4.73%`); precision > 15 becomes a string to avoid losing digits.
 - Canned queries are dataset-scoped config entries at `/q/<dataset>/<id>` with `$name` parameters supplied as URL query params (Datasette uses `:name`; DuckDB's native named-parameter syntax is `$name`). Values are substituted as escaped SQL literals rather than bound prepared parameters for now — safe against injection because non-numeric values are always quoted, but a `$token` inside a SQL string literal would also be substituted.
 - Visualizations are Vega-Lite specs in config on canned queries (not a built-in chart builder, and no datasette-vega-style chart controls); `vega-embed` is lazy-loaded so the main bundle is unchanged. Table-view charts are deferred because a paginated table page is not a meaningful chart dataset without its own aggregate query.
+- Prepare is a separate Python/uv package (`prepare/`) pinned to `duckdb==1.5.4`, driven by a JSON spec rather than CLI flags per table; `build` does layout + catalog, and `catalog` rebuilds just the catalog because DuckLake checks each file URL with an HTTP HEAD when adding it. Partitioned tables get their schema from the input `DESCRIBE` (including partition columns) and files are added with `hive_partitioning := true`. `COPY` runs single-threaded so `ORDER BY` yields globally sorted row groups. The demo dataset's catalog now points at the prepared layout under `prepared/` on R2.

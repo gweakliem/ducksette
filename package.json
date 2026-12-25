@@ -11,6 +11,8 @@
     "serve:data": "node --experimental-strip-types scripts/serve-data.ts data 8787",
     "upload:data": "node --env-file=.env --experimental-strip-types scripts/upload-data.ts",
     "lake:build": "uv run --no-project --with duckdb==1.5.4 scripts/build_lake.py",
+    "prepare:build": "uv run --project prepare ducksette-prepare build",
+    "prepare:catalog": "uv run --project prepare ducksette-prepare catalog",
     "cors:put": "node --env-file=.env --experimental-strip-types scripts/put-cors.ts"
   },
   "dependencies": {

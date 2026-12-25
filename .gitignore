@@ -5,6 +5,9 @@ node_modules/
 dist
 .nitro/
 .cache/
+.venv/
+__pycache__/
+*.pyc
 
 # data / models (never commit)
 data/
