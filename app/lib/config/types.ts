@@ -5,6 +5,27 @@ export interface ChartConfig {
   spec?: Record<string, unknown>
 }
 
+export interface QueryParamConfig {
+  /** Name used in SQL as `$name` and in the URL as `?name=value`; must be a plain identifier. */
+  name: string
+  label?: string
+  description?: string
+  placeholder?: string
+  /** Used when the URL does not supply a value. */
+  default?: string
+}
+
+/** A saved (canned) query, listed under a dataset and addressable at /q/<dataset>/<id>. */
+export interface QueryConfig {
+  id: string
+  title: string
+  description?: string
+  /** DuckDB SQL. Reference tables as alias.table for lake datasets; `$name` params come from the URL. */
+  sql: string
+  params?: QueryParamConfig[]
+  charts?: ChartConfig[]
+}
+
 /** A frozen DuckLake catalog that hosts this dataset's tables. */
 export interface LakeConfig {
   /** SQL alias for the attached lake, e.g. `taxi` -> taxi.<table> */
@@ -31,6 +52,7 @@ export interface DatasetConfig {
   description?: string
   lake?: LakeConfig
   tables: TableConfig[]
+  queries?: QueryConfig[]
 }
 
 export interface SiteConfig {

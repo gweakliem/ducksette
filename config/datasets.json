@@ -16,6 +16,33 @@
           "facets": ["payment_type", "passenger_count", "PULocationID"],
           "sortable": ["tpep_pickup_datetime", "trip_distance", "fare_amount"]
         }
+      ],
+      "queries": [
+        {
+          "id": "trips_by_hour",
+          "title": "Trips by pickup hour",
+          "description": "Trip count and average fare for each hour of the day.",
+          "sql": "SELECT hour(tpep_pickup_datetime) AS pickup_hour, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(avg(trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01\nGROUP BY 1\nORDER BY 1"
+        },
+        {
+          "id": "top_zones",
+          "title": "Top 10 pickup zones",
+          "description": "Busiest PULocationIDs with average fare and trip distance.",
+          "sql": "SELECT PULocationID AS pickup_zone, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(avg(trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01\nGROUP BY 1\nORDER BY 2 DESC\nLIMIT 10"
+        },
+        {
+          "id": "fare_threshold",
+          "title": "Payment types above a fare threshold",
+          "description": "Leave the parameter empty to include all trips.",
+          "params": [
+            {
+              "name": "min_fare",
+              "label": "Minimum fare ($)",
+              "placeholder": "e.g. 50"
+            }
+          ],
+          "sql": "SELECT payment_type, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(max(fare_amount), 2) AS max_fare\nFROM taxi.yellow_trips_2024_01\nWHERE ($min_fare IS NULL OR fare_amount >= $min_fare)\nGROUP BY 1\nORDER BY 2 DESC"
+        }
       ]
     }
   ]

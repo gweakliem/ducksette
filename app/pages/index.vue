@@ -24,6 +24,17 @@ const cfg = siteConfig()
             </NuxtLink>
           </li>
         </ul>
+        <template v-if="ds.queries?.length">
+          <p class="mt-4 text-sm font-medium text-slate-700">Canned queries</p>
+          <ul class="mt-1 space-y-1">
+            <li v-for="q in ds.queries" :key="q.id">
+              <NuxtLink :to="`/q/${ds.id}/${q.id}`" class="text-blue-700 hover:underline">
+                {{ q.title }}
+              </NuxtLink>
+              <span v-if="q.description" class="ml-2 text-xs text-slate-500">{{ q.description }}</span>
+            </li>
+          </ul>
+        </template>
       </li>
     </ul>
   </main>

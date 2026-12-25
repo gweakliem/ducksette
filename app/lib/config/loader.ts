@@ -1,7 +1,38 @@
 import raw from '../../../config/datasets.json'
-import type { DatasetConfig, SiteConfig, TableConfig } from './types'
+import type { DatasetConfig, QueryConfig, SiteConfig, TableConfig } from './types'
 
 const config = raw as SiteConfig
+
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/
+const PARAM_TOKEN = /\$([A-Za-z_][A-Za-z0-9_]*)/g
+
+function validateQueries(ds: DatasetConfig): void {
+  const ids = new Set<string>()
+  for (const q of ds.queries ?? []) {
+    if (!q.id) throw new Error(`dataset ${ds.id}: query missing id`)
+    if (!/^[A-Za-z0-9_-]+$/.test(q.id)) throw new Error(`dataset ${ds.id}: query id ${q.id} must match [A-Za-z0-9_-]+`)
+    if (ids.has(q.id)) throw new Error(`dataset ${ds.id}: duplicate query id ${q.id}`)
+    ids.add(q.id)
+    if (!q.title) throw new Error(`dataset ${ds.id}/${q.id}: query missing title`)
+    if (!q.sql || !q.sql.trim()) throw new Error(`dataset ${ds.id}/${q.id}: query missing sql`)
+    const declared = new Set<string>()
+    for (const p of q.params ?? []) {
+      if (!IDENT.test(p.name) || p.name.startsWith('_')) {
+        throw new Error(`dataset ${ds.id}/${q.id}: parameter ${p.name} must be a plain identifier not starting with _`)
+      }
+      if (declared.has(p.name)) throw new Error(`dataset ${ds.id}/${q.id}: duplicate parameter ${p.name}`)
+      declared.add(p.name)
+    }
+    const referenced = new Set<string>()
+    for (const m of q.sql.matchAll(PARAM_TOKEN)) referenced.add(m[1]!)
+    for (const name of referenced) {
+      if (!declared.has(name)) throw new Error(`dataset ${ds.id}/${q.id}: SQL uses $${name} but it is not declared in params`)
+    }
+    for (const name of declared) {
+      if (!referenced.has(name)) throw new Error(`dataset ${ds.id}/${q.id}: parameter ${name} is declared but never used in SQL`)
+    }
+  }
+}
 
 function validate(c: SiteConfig): void {
   const ids = new Set<string>()
@@ -22,6 +53,7 @@ function validate(c: SiteConfig): void {
       names.add(t.name)
       if (!ds.lake && !t.source) throw new Error(`dataset ${ds.id}/${t.name}: table missing source (and dataset has no lake)`)
     }
+    validateQueries(ds)
   }
 }
 
@@ -37,6 +69,10 @@ export function getDataset(id: string): DatasetConfig | undefined {
 
 export function getTable(datasetId: string, tableName: string): TableConfig | undefined {
   return getDataset(datasetId)?.tables.find((t) => t.name === tableName)
+}
+
+export function getQuery(datasetId: string, queryId: string): QueryConfig | undefined {
+  return getDataset(datasetId)?.queries?.find((q) => q.id === queryId)
 }
 
 function quoteIdent(name: string): string {

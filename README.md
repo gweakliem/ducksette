@@ -118,6 +118,18 @@ columns }`. The table page links to it next to the table name. On R2 the 3M-row 
 ~23–25 s (all 19 columns are read and exact quantiles computed); a pre-aggregated summary or
 sampled profile is the planned fix. See `notes/spike-5-results.md`.
 
+## Milestone 6: canned queries
+
+Canned queries are declared per dataset in `config/datasets.json` (`queries`: `id`, `title`,
+`description`, `sql`, optional `params`, reserved `charts`). Each is addressable at
+`/q/<dataset>/<queryId>`; the index page lists them. SQL uses `$name` placeholders for
+parameters; values come from the URL (`?min_fare=50`) and are substituted as SQL literals
+(numbers bare, other values quoted, empty → `NULL`). The page shows a parameter form, the
+effective SQL, timing, a results table (capped at 500 rows in HTML) and `_format=json`.
+Validation at config load rejects duplicate ids, undeclared `$params`, and unused params.
+Three NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`).
+See `notes/spike-6-results.md`.
+
 ## Layout
 
 ```
@@ -125,7 +137,9 @@ app/
   pages/index.vue                  dataset/table list
   pages/d/[datasetId]/[table]/index.vue    URL-driven table view (sort, filters, facets, paging, JSON)
   pages/d/[datasetId]/[table]/profile.vue  SUMMARIZE profile view (+ JSON)
+  pages/q/[datasetId]/[queryId].vue        canned query view (+ params, JSON)
   lib/table.ts                     URL state parse/serialize, SQL builder, cell formatting
+  lib/query.ts                     canned-query param resolution and SQL literal substitution
   lib/engine/types.ts     Engine interface (query, registerTable, attachLake, listTables, describeTable)
   lib/engine/wasm.ts      DuckDB-Wasm implementation
   lib/config/             typed dataset config loader
@@ -159,3 +173,4 @@ pnpm generate       # static output in .output/public
 - Facets are config-driven (`facets` on a table) and use the existing `f.<column>=<value>` filter in the URL; there is no `_facet=` URL parameter yet. Facet counts exclude the facet's own column filters and omit NULLs; every filter change re-runs one full-scan `GROUP BY` per facet.
 - The profile view is a separate route (`/d/<dataset>/<table>/profile`) rather than a tab/query param, so every view stays a plain URL; the table page moved to `[table]/index.vue` to make the two sibling routes.
 - DECIMAL values are converted from Arrow's 128-bit words using the column scale in `engine/wasm.ts` (so `SUMMARIZE`'s `null_percentage` renders as `4.73%`); precision > 15 becomes a string to avoid losing digits.
+- Canned queries are dataset-scoped config entries at `/q/<dataset>/<id>` with `$name` parameters supplied as URL query params (Datasette uses `:name`; DuckDB's native named-parameter syntax is `$name`). Values are substituted as escaped SQL literals rather than bound prepared parameters for now — safe against injection because non-numeric values are always quoted, but a `$token` inside a SQL string literal would also be substituted.
