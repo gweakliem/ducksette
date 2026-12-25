@@ -66,10 +66,25 @@ count, sample) moved 13.0 MB.
 Catalog file size: 4,468,736 bytes (DuckDB database with schema, file list and column
 statistics; the Parquet data is not copied).
 
-## R2 status
+## R2 deployment (done)
 
-The cloud half (`R2_BUCKET`, credentials, CORS) is still waiting on bucket access. The
-catalog is a plain object: upload the Parquet files under `taxi/`, the catalog under
-`lake/`, and point `lake.catalog` in `config/datasets.json` at its public HTTPS URL.
-The plan for that is in `infra/r2-cors.json`, `scripts/upload-data.ts` and
-`scripts/check-remote.ts`.
+Bucket `ducksette-nyc-taxi` on R2, public via the Public Development URL
+(`https://pub-76caa2ddfbf34e93ae1e924bc8564c87.r2.dev`, dev-only and rate-limited).
+
+- Parquet uploaded to `taxi/yellow_tripdata_2024-01.parquet`.
+- Catalog rebuilt with `--base-url` = the R2 public URL (DuckLake stores absolute file
+  URLs in the catalog, so the catalog is specific to the host it was built for) and
+  uploaded to `lake/nyc-taxi.ducklake`.
+- CORS applied with `pnpm cors:put` (new `scripts/put-cors.ts` sends S3 `PutBucketCors`
+  from `infra/r2-cors.json`, no wrangler needed). `scripts/check-remote.ts` passes all
+  checks on both the Parquet file and the catalog (206, ACAO, exposed Content-Range /
+  Accept-Ranges).
+- App page verified against R2 with the local data server still running: state ready,
+  2,964,624 rows, filtered count 1,812,609. R2 cold-ish numbers: engine ready 1758 ms,
+  lake attach 3223 ms (ducklake extension download 1549 ms), count 2215 ms, first 20
+  rows 3490 ms, filtered count 1153 ms (vs ~150-250 ms on localhost — the r2.dev edge
+  adds latency per range GET).
+
+Caveat: rebuild the catalog if the public host changes (e.g. moving from r2.dev to a
+custom domain); relative data paths would avoid this, a candidate for the prepare CLI
+(M7).

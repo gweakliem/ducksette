@@ -10,7 +10,8 @@
     "typecheck": "nuxt typecheck",
     "serve:data": "node --experimental-strip-types scripts/serve-data.ts data 8787",
     "upload:data": "node --env-file=.env --experimental-strip-types scripts/upload-data.ts",
-    "lake:build": "uv run --no-project --with duckdb==1.5.4 scripts/build_lake.py"
+    "lake:build": "uv run --no-project --with duckdb==1.5.4 scripts/build_lake.py",
+    "cors:put": "node --env-file=.env --experimental-strip-types scripts/put-cors.ts"
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.33.1-dev57.0",

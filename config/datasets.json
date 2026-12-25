@@ -7,7 +7,7 @@
       "description": "Monthly yellow taxi trip records published by the NYC Taxi & Limousine Commission.",
       "lake": {
         "alias": "taxi",
-        "catalog": "http://localhost:8787/lake/nyc-taxi.ducklake"
+        "catalog": "https://pub-76caa2ddfbf34e93ae1e924bc8564c87.r2.dev/lake/nyc-taxi.ducklake"
       },
       "tables": [
         {

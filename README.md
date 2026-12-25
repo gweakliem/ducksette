@@ -57,9 +57,22 @@ pnpm lake:build \
 `pnpm lake:build` runs `scripts/build_lake.py` with Python `duckdb==1.5.4` via uv — it must
 match the DuckDB version in DuckDB-Wasm, because a catalog written by a newer DuckDB cannot
 be opened in the browser. The `.ducklake` file lives under `data/lake/` so the existing
-`pnpm serve:data` serves it too. On R2, upload the Parquet files under `taxi/` and the
-catalog under `lake/`, then set `lake.catalog` in `config/datasets.json` to the public HTTPS
-URL. See `notes/spike-2-results.md` for measurements and findings.
+`pnpm serve:data` serves it too.
+
+On R2, pass the public base URL to the builder (DuckLake records absolute file URLs, so
+the catalog is specific to the host it was built for), upload both, apply CORS, then point
+`lake.catalog` in `config/datasets.json` at the public HTTPS URL:
+
+```bash
+pnpm upload:data data/taxi/yellow_tripdata_2024-01.parquet taxi
+pnpm lake:build --catalog data/lake/nyc-taxi.ducklake --base-url "$R2_PUBLIC_URL" \
+  --table yellow_trips_2024_01=taxi/yellow_tripdata_2024-01.parquet
+pnpm upload:data data/lake/nyc-taxi.ducklake lake
+pnpm cors:put                                   # PutBucketCors from infra/r2-cors.json
+node --experimental-strip-types scripts/check-remote.ts "$R2_PUBLIC_URL/lake/nyc-taxi.ducklake"
+```
+
+See `notes/spike-2-results.md` for measurements and findings.
 
 ## Layout
 
