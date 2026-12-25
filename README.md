@@ -130,6 +130,18 @@ Validation at config load rejects duplicate ids, undeclared `$params`, and unuse
 Three NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`).
 See `notes/spike-6-results.md`.
 
+## Visualizations
+
+Canned queries can carry `charts`: a list of `{ id, title, description, spec }` where `spec`
+is a Vega-Lite spec (`mark` + `encoding`; `data` is replaced with the query's rows).
+`lib/charts.ts` defaults `width: 'container'` and `height: 280`; the chart `title` renders as
+the figure caption. `components/ChartView.vue` lazy-loads `vega-embed` (separate chunk),
+renders SVG with `theme: 'latimes'`, re-renders when rows change (e.g. a `$param` change),
+and shows an inline error for a bad spec. Charts appear in a two-column grid between the
+summary line and the results table; the JSON output includes `charts` alongside `rows`.
+The NYC taxi queries have starter charts (bar, line, horizontal bar). Table-view charts
+are reserved but not rendered yet. See `notes/visualizations-results.md`.
+
 ## Layout
 
 ```
@@ -137,9 +149,11 @@ app/
   pages/index.vue                  dataset/table list
   pages/d/[datasetId]/[table]/index.vue    URL-driven table view (sort, filters, facets, paging, JSON)
   pages/d/[datasetId]/[table]/profile.vue  SUMMARIZE profile view (+ JSON)
-  pages/q/[datasetId]/[queryId].vue        canned query view (+ params, JSON)
+  pages/q/[datasetId]/[queryId].vue        canned query view (+ params, charts, JSON)
+  components/ChartView.vue                 lazy Vega-Lite chart renderer (vega-embed)
   lib/table.ts                     URL state parse/serialize, SQL builder, cell formatting
   lib/query.ts                     canned-query param resolution and SQL literal substitution
+  lib/charts.ts                    chart spec preparation for rendering / JSON
   lib/engine/types.ts     Engine interface (query, registerTable, attachLake, listTables, describeTable)
   lib/engine/wasm.ts      DuckDB-Wasm implementation
   lib/config/             typed dataset config loader
@@ -174,3 +188,4 @@ pnpm generate       # static output in .output/public
 - The profile view is a separate route (`/d/<dataset>/<table>/profile`) rather than a tab/query param, so every view stays a plain URL; the table page moved to `[table]/index.vue` to make the two sibling routes.
 - DECIMAL values are converted from Arrow's 128-bit words using the column scale in `engine/wasm.ts` (so `SUMMARIZE`'s `null_percentage` renders as `4.73%`); precision > 15 becomes a string to avoid losing digits.
 - Canned queries are dataset-scoped config entries at `/q/<dataset>/<id>` with `$name` parameters supplied as URL query params (Datasette uses `:name`; DuckDB's native named-parameter syntax is `$name`). Values are substituted as escaped SQL literals rather than bound prepared parameters for now — safe against injection because non-numeric values are always quoted, but a `$token` inside a SQL string literal would also be substituted.
+- Visualizations are Vega-Lite specs in config on canned queries (not a built-in chart builder, and no datasette-vega-style chart controls); `vega-embed` is lazy-loaded so the main bundle is unchanged. Table-view charts are deferred because a paginated table page is not a meaningful chart dataset without its own aggregate query.

@@ -22,13 +22,63 @@
           "id": "trips_by_hour",
           "title": "Trips by pickup hour",
           "description": "Trip count and average fare for each hour of the day.",
-          "sql": "SELECT hour(tpep_pickup_datetime) AS pickup_hour, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(avg(trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01\nGROUP BY 1\nORDER BY 1"
+          "sql": "SELECT hour(tpep_pickup_datetime) AS pickup_hour, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(avg(trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01\nGROUP BY 1\nORDER BY 1",
+          "charts": [
+            {
+              "id": "trips_per_hour",
+              "title": "Trips by pickup hour",
+              "spec": {
+                "mark": { "type": "bar", "tooltip": true },
+                "encoding": {
+                  "x": { "field": "pickup_hour", "type": "ordinal", "title": "Hour" },
+                  "y": { "field": "trips", "type": "quantitative", "title": "Trips" },
+                  "tooltip": [
+                    { "field": "pickup_hour", "type": "ordinal", "title": "Hour" },
+                    { "field": "trips", "type": "quantitative", "format": ",", "title": "Trips" }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "avg_fare_per_hour",
+              "title": "Average fare by pickup hour",
+              "spec": {
+                "mark": { "type": "line", "point": true },
+                "encoding": {
+                  "x": { "field": "pickup_hour", "type": "ordinal", "title": "Hour" },
+                  "y": { "field": "avg_fare", "type": "quantitative", "title": "Average fare ($)" },
+                  "tooltip": [
+                    { "field": "pickup_hour", "type": "ordinal", "title": "Hour" },
+                    { "field": "avg_fare", "type": "quantitative", "format": ".2f", "title": "Avg fare ($)" }
+                  ]
+                }
+              }
+            }
+          ]
         },
         {
           "id": "top_zones",
           "title": "Top 10 pickup zones",
           "description": "Busiest PULocationIDs with average fare and trip distance.",
-          "sql": "SELECT PULocationID AS pickup_zone, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(avg(trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01\nGROUP BY 1\nORDER BY 2 DESC\nLIMIT 10"
+          "sql": "SELECT PULocationID AS pickup_zone, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(avg(trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01\nGROUP BY 1\nORDER BY 2 DESC\nLIMIT 10",
+          "charts": [
+            {
+              "id": "top_zones_bar",
+              "title": "Trips by pickup zone",
+              "spec": {
+                "mark": { "type": "bar", "tooltip": true },
+                "encoding": {
+                  "y": { "field": "pickup_zone", "type": "nominal", "sort": "-x", "title": "Pickup zone" },
+                  "x": { "field": "trips", "type": "quantitative", "title": "Trips" },
+                  "tooltip": [
+                    { "field": "pickup_zone", "type": "nominal", "title": "Zone" },
+                    { "field": "trips", "type": "quantitative", "format": ",", "title": "Trips" },
+                    { "field": "avg_fare", "type": "quantitative", "format": ".2f", "title": "Avg fare ($)" }
+                  ]
+                }
+              }
+            }
+          ]
         },
         {
           "id": "fare_threshold",
@@ -41,7 +91,25 @@
               "placeholder": "e.g. 50"
             }
           ],
-          "sql": "SELECT payment_type, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(max(fare_amount), 2) AS max_fare\nFROM taxi.yellow_trips_2024_01\nWHERE ($min_fare IS NULL OR fare_amount >= $min_fare)\nGROUP BY 1\nORDER BY 2 DESC"
+          "sql": "SELECT payment_type, count(*) AS trips, round(avg(fare_amount), 2) AS avg_fare, round(max(fare_amount), 2) AS max_fare\nFROM taxi.yellow_trips_2024_01\nWHERE ($min_fare IS NULL OR fare_amount >= $min_fare)\nGROUP BY 1\nORDER BY 2 DESC",
+          "charts": [
+            {
+              "id": "payment_type_bar",
+              "title": "Trips by payment type",
+              "spec": {
+                "mark": { "type": "bar", "tooltip": true },
+                "encoding": {
+                  "x": { "field": "payment_type", "type": "nominal", "title": "Payment type" },
+                  "y": { "field": "trips", "type": "quantitative", "title": "Trips" },
+                  "tooltip": [
+                    { "field": "payment_type", "type": "nominal", "title": "Payment type" },
+                    { "field": "trips", "type": "quantitative", "format": ",", "title": "Trips" },
+                    { "field": "avg_fare", "type": "quantitative", "format": ".2f", "title": "Avg fare ($)" }
+                  ]
+                }
+              }
+            }
+          ]
         }
       ]
     }

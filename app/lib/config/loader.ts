@@ -31,6 +31,17 @@ function validateQueries(ds: DatasetConfig): void {
     for (const name of declared) {
       if (!referenced.has(name)) throw new Error(`dataset ${ds.id}/${q.id}: parameter ${name} is declared but never used in SQL`)
     }
+    const chartIds = new Set<string>()
+    for (const [i, c] of (q.charts ?? []).entries()) {
+      if (c.id !== undefined) {
+        if (!/^[A-Za-z0-9_-]+$/.test(c.id)) throw new Error(`dataset ${ds.id}/${q.id}: chart id ${c.id} must match [A-Za-z0-9_-]+`)
+        if (chartIds.has(c.id)) throw new Error(`dataset ${ds.id}/${q.id}: duplicate chart id ${c.id}`)
+        chartIds.add(c.id)
+      }
+      if (!c.spec || typeof c.spec !== 'object') throw new Error(`dataset ${ds.id}/${q.id}: chart ${c.id ?? i} missing spec object`)
+      if (!c.spec.mark) throw new Error(`dataset ${ds.id}/${q.id}: chart ${c.id ?? i} spec missing mark`)
+      if (!c.spec.encoding || typeof c.spec.encoding !== 'object') throw new Error(`dataset ${ds.id}/${q.id}: chart ${c.id ?? i} spec missing encoding`)
+    }
   }
 }
 

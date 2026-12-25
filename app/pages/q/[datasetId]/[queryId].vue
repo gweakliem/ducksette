@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getDataset, getQuery, prepareDataset } from '~/lib/config/loader'
+import { chartsJson } from '~/lib/charts'
 import type { ColumnInfo } from '~/lib/engine/types'
 import { displayType, QUERY_HTML_MAX_ROWS, renderQuerySql } from '~/lib/query'
 import { formatCell } from '~/lib/table'
@@ -140,6 +141,7 @@ const jsonHref = computed(() => ({
               sql: result.sql,
               params: result.values,
               columns: result.columns,
+              charts: chartsJson(query.charts),
               rowCount: result.rows.length,
               elapsedMs: Math.round(result.elapsedMs),
               rows: result.rows,
@@ -186,6 +188,15 @@ const jsonHref = computed(() => ({
               · showing first {{ QUERY_HTML_MAX_ROWS }} (JSON has all rows)
             </span>
           </p>
+          <div v-if="query.charts?.length" id="charts" class="mt-4 grid gap-4 lg:grid-cols-2">
+            <ChartView
+              v-for="(c, i) in query.charts"
+              :key="c.id ?? i"
+              :chart="c"
+              :rows="result.rows"
+              :index="i"
+            />
+          </div>
           <div class="mt-2 overflow-x-auto">
             <table class="w-full border-collapse text-xs">
               <thead>

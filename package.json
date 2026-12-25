@@ -19,6 +19,9 @@
     "apache-arrow": "^21.2.0",
     "nuxt": "^4.7.1",
     "tailwindcss": "^4.3.5",
+    "vega": "^6.4.4",
+    "vega-embed": "^8.0.0",
+    "vega-lite": "^6.5.0",
     "vue": "^3.5.48",
     "vue-router": "^5.7.6"
   },

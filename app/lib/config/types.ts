@@ -1,8 +1,13 @@
+/** A Vega-Lite chart attached to a canned query. */
 export interface ChartConfig {
-  /** Reserved for the visualization milestone; not rendered yet. */
+  id?: string
   title?: string
-  mark?: string
-  spec?: Record<string, unknown>
+  description?: string
+  /**
+   * Vega-Lite spec (mark, encoding, transforms, ...). `data` is replaced at render
+   * time with the query result rows; `width`/`height`/`title` get defaults when absent.
+   */
+  spec: Record<string, unknown>
 }
 
 export interface QueryParamConfig {
@@ -43,6 +48,7 @@ export interface TableConfig {
   format?: 'parquet' | 'csv' | 'json'
   facets?: string[]
   sortable?: string[]
+  /** Reserved: charts on table views are not rendered yet; attach charts to canned queries instead. */
   charts?: ChartConfig[]
 }
 
