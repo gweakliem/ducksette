@@ -153,3 +153,69 @@ export function formatCell(value: unknown, type: string): string {
   if (typeof value === 'object') return JSON.stringify(value)
   return String(value)
 }
+
+export interface FacetValue {
+  value: unknown
+  n: number
+}
+
+export interface FacetResult {
+  column: string
+  values: FacetValue[]
+  ms: number
+  /** true when the query hit the value cap and there are more distinct values */
+  truncated: boolean
+}
+
+export const FACET_LIMIT = 50
+
+/** Configured facet columns that actually exist on the table. */
+export function facetColumns(configured: string[] | undefined, columns: ColumnMeta[]): string[] {
+  if (!configured?.length) return []
+  const names = new Set(columns.map((c) => c.name))
+  return configured.filter((name) => names.has(name))
+}
+
+/**
+ * Facet counts exclude filters on the facet's own column, so the list still shows
+ * what you could switch to (same behaviour as Datasette). NULLs are omitted.
+ */
+function facetWhere(columns: ColumnMeta[], filters: Filter[], column: string): string {
+  const others = whereClause(
+    columns,
+    filters.filter((f) => f.column !== column),
+  )
+  const notNull = `${quoteIdent(column)} IS NOT NULL`
+  return others ? `${others} AND ${notNull}` : ` WHERE ${notNull}`
+}
+
+export function buildFacetSql(
+  from: string,
+  columns: ColumnMeta[],
+  state: TableState,
+  column: string,
+  limit = FACET_LIMIT + 1,
+): string {
+  if (!columns.some((c) => c.name === column)) throw new Error(`unknown column "${column}" in facets`)
+  const where = facetWhere(columns, state.filters, column)
+  return (
+    `SELECT ${quoteIdent(column)} AS value, count(*) AS n FROM ${from}${where} ` +
+    `GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT ${limit}`
+  )
+}
+
+/** Counts for selected facet values that did not make the top list. */
+export function buildFacetSelectedSql(
+  from: string,
+  columns: ColumnMeta[],
+  state: TableState,
+  column: string,
+  selected: string[],
+): string {
+  const where = facetWhere(columns, state.filters, column)
+  const inList = selected.map(sqlLiteral).join(', ')
+  return (
+    `SELECT ${quoteIdent(column)} AS value, count(*) AS n FROM ${from}${where} ` +
+    `AND ${quoteIdent(column)} IN (${inList}) GROUP BY 1 ORDER BY 2 DESC, 1 ASC`
+  )
+}

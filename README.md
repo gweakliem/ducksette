@@ -96,6 +96,18 @@ and `404.html`, so a host that maps unknown paths to `200.html` (Cloudflare Page
 `not_found_handling: single-page-application`, Netlify `/* /200.html 200`) serves
 `/d/<dataset>/<table>` directly. See `notes/spike-3-results.md`.
 
+## Milestone 4: facets
+
+Facet columns are declared per table in `config/datasets.json` (`"facets": [...]`). The table
+page shows a sidebar with value counts for each facet; clicking a value adds the exact filter
+`f.<column>=<value>` to the URL, clicking it again removes it, and clicking another value in
+the same facet replaces it. Facet counts exclude filters on the facet's own column (so you can
+switch values), are recomputed only when filters change (not sort/page), and exclude NULLs.
+Top 10 values are shown per facet with "show N more" up to 50 fetched values; a selected value
+outside the top 50 is still fetched and shown. `_format=json` includes the same `facets`
+object. See `notes/spike-4-results.md` for the SQL and benchmark numbers (~0.6–1.0 s for three
+facets over 3M rows on r2.dev).
+
 ## Layout
 
 ```
@@ -133,3 +145,4 @@ pnpm generate       # static output in .output/public
 - `ducklake` is loaded at runtime from extensions.duckdb.org (`INSTALL ducklake; LOAD ducklake`); self-hosting the Wasm extension is deferred until the app needs to run fully offline.
 - Table view state lives entirely in the query string as `page`, `page_size`, `sort`, `order`, `f.<column>[__op]=value`, and `_format=json`; filters are prefixed `f.` so a column name can never collide with a view control. Unknown columns error rather than being silently dropped.
 - The JSON view is rendered client-side inside the SPA (the URL ends in `_format=json`, not `.json`); real content-negotiated JSON would need a server or pre-generated files.
+- Facets are config-driven (`facets` on a table) and use the existing `f.<column>=<value>` filter in the URL; there is no `_facet=` URL parameter yet. Facet counts exclude the facet's own column filters and omit NULLs; every filter change re-runs one full-scan `GROUP BY` per facet.

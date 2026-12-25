@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { getDataset, getTable, prepareDataset, tableSource } from '~/lib/config/loader'
+import type { Engine } from '~/lib/engine/types'
 import {
+  buildFacetSelectedSql,
+  buildFacetSql,
   buildQueries,
   DEFAULT_PAGE_SIZE,
+  FACET_LIMIT,
+  facetColumns,
   FILTER_OPS,
   formatCell,
   PAGE_SIZES,
@@ -10,6 +15,7 @@ import {
   quoteIdent,
   stateToQuery,
   type ColumnMeta,
+  type FacetResult,
   type Filter,
   type FilterOp,
   type TableState,
@@ -39,6 +45,27 @@ const result = ref<{
   countMs: number
   rowsMs: number
 } | null>(null)
+const facets = ref<FacetResult[]>([])
+const facetError = ref<string | null>(null)
+const expandedFacets = ref<Record<string, boolean>>({})
+
+let columnsPromise: Promise<ColumnMeta[]> | null = null
+async function ensureColumns(e: Engine): Promise<ColumnMeta[]> {
+  if (columns.value.length) return columns.value
+  if (!columnsPromise) {
+    columnsPromise = e
+      .query(`DESCRIBE SELECT * FROM ${from}`)
+      .then((d) => {
+        columns.value = d.rows.map((r) => ({ name: String(r.column_name), type: String(r.column_type) }))
+        return columns.value
+      })
+      .catch((err) => {
+        columnsPromise = null
+        throw err
+      })
+  }
+  return columnsPromise
+}
 
 watch(
   () => state.value.filters,
@@ -57,11 +84,8 @@ async function run() {
   try {
     const e = await engine()
     await prepareDataset(e, dataset)
-    if (!columns.value.length) {
-      const d = await e.query(`DESCRIBE SELECT * FROM ${from}`)
-      columns.value = d.rows.map((r) => ({ name: String(r.column_name), type: String(r.column_type) }))
-    }
-    const { countSql, rowsSql } = buildQueries(from, columns.value, state.value)
+    const cols = await ensureColumns(e)
+    const { countSql, rowsSql } = buildQueries(from, cols, state.value)
     const t0 = performance.now()
     const count = await e.query(countSql)
     const countMs = performance.now() - t0
@@ -79,10 +103,64 @@ async function run() {
   }
 }
 
+let facetRunId = 0
+async function runFacets() {
+  const id = ++facetRunId
+  facetError.value = null
+  if (!dataset || !table || !table.facets?.length) {
+    facets.value = []
+    return
+  }
+  try {
+    const e = await engine()
+    await prepareDataset(e, dataset)
+    const cols = await ensureColumns(e)
+    const configured = facetColumns(table.facets, cols)
+    if (!configured.length) {
+      facets.value = []
+      return
+    }
+    const out: FacetResult[] = []
+    for (const column of configured) {
+      const t0 = performance.now()
+      const res = await e.query(buildFacetSql(from, cols, state.value, column))
+      const ms = performance.now() - t0
+      let values = res.rows.map((r) => ({ value: r.value, n: Number(r.n) }))
+      const truncated = values.length > FACET_LIMIT
+      if (truncated) values = values.slice(0, FACET_LIMIT)
+      const selected = state.value.filters
+        .filter((f) => f.column === column && f.op === 'eq')
+        .map((f) => f.value)
+      const missing = selected.filter((v) => !values.some((x) => String(x.value) === v))
+      if (missing.length) {
+        const sres = await e.query(buildFacetSelectedSql(from, cols, state.value, column, missing))
+        values = [...sres.rows.map((r) => ({ value: r.value, n: Number(r.n) })), ...values]
+      }
+      out.push({ column, values, ms, truncated })
+      if (id !== facetRunId) return
+      facets.value = [...out]
+    }
+    if (id === facetRunId) facets.value = out
+  } catch (err) {
+    if (id !== facetRunId) return
+    facetError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+const facetKey = computed(() => JSON.stringify(state.value.filters))
+
 watch(
   () => route.query,
   () => {
     void run()
+  },
+  { immediate: true },
+)
+
+watch(
+  facetKey,
+  () => {
+    void runFacets()
   },
   { immediate: true },
 )
@@ -135,6 +213,45 @@ function setFilterOp(index: number, op: FilterOp) {
   if (f.value !== '') commitDraft()
 }
 
+function isFacetSelected(column: string, value: unknown): boolean {
+  return state.value.filters.some((f) => f.column === column && f.op === 'eq' && f.value === String(value))
+}
+
+function toggleFacet(column: string, value: unknown) {
+  const v = String(value)
+  const withoutEq = state.value.filters.filter((f) => !(f.column === column && f.op === 'eq'))
+  const selected = isFacetSelected(column, value)
+  const filters = selected ? withoutEq : [...withoutEq, { column, op: 'eq' as const, value: v }]
+  updateRoute({ ...state.value, page: 1, filters })
+}
+
+function facetType(column: string): string {
+  return columns.value.find((c) => c.name === column)?.type ?? ''
+}
+
+function facetLabel(column: string, value: unknown): string {
+  return formatCell(value, facetType(column))
+}
+
+function visibleFacetValues(f: FacetResult) {
+  return expandedFacets.value[f.column] ? f.values : f.values.slice(0, 10)
+}
+
+function toggleFacetExpanded(column: string) {
+  expandedFacets.value[column] = !expandedFacets.value[column]
+}
+
+const facetMs = computed(() => facets.value.reduce((sum, f) => sum + f.ms, 0))
+
+const expectedFacetCount = computed(() =>
+  table ? facetColumns(table.facets, columns.value).length : 0,
+)
+const facetsComplete = computed(() => facets.value.length >= expectedFacetCount.value)
+
+const facetsJson = computed(() =>
+  Object.fromEntries(facets.value.map((f) => [f.column, f.values.map((v) => ({ value: v.value, n: v.n }))])),
+)
+
 const jsonHref = computed(() => ({
   path: route.path,
   query: { ...stateToQuery(state.value), _format: 'json' },
@@ -178,7 +295,7 @@ const rangeEnd = computed(() =>
         <p class="mt-3 text-sm">
           JSON equivalent · <NuxtLink :to="htmlHref" class="text-blue-700 hover:underline">HTML view</NuxtLink>
         </p>
-        <pre v-if="result" id="json-out" class="mt-2 overflow-auto rounded bg-slate-100 p-3 text-xs">{{
+        <pre v-if="result && facetsComplete" id="json-out" class="mt-2 overflow-auto rounded bg-slate-100 p-3 text-xs">{{
           JSON.stringify(
             {
               url: route.fullPath,
@@ -190,6 +307,7 @@ const rangeEnd = computed(() =>
               filters: state.filters,
               columns: result.columns,
               rows: result.rows,
+              facets: facetsJson,
             },
             null,
             2,
@@ -241,6 +359,7 @@ const rangeEnd = computed(() =>
             <template v-if="result">
               rows {{ rangeStart }}–{{ rangeEnd }} of <strong>{{ result.total.toLocaleString() }}</strong>
               · count {{ result.countMs.toFixed(0) }} ms · page {{ result.rowsMs.toFixed(0) }} ms
+              <span v-if="facets.length">· facets {{ facetMs.toFixed(0) }} ms</span>
               <span v-if="status === 'loading'" class="ml-2 text-slate-500">updating…</span>
             </template>
             <template v-else>loading…</template>
@@ -265,7 +384,8 @@ const rangeEnd = computed(() =>
           </div>
         </section>
 
-        <div v-if="result" class="mt-3 overflow-x-auto">
+        <div class="mt-3 flex flex-col-reverse gap-4 lg:flex-row">
+          <div v-if="result" class="min-w-0 flex-1 overflow-x-auto">
           <table class="w-full border-collapse text-xs">
             <thead class="bg-slate-100 text-left">
               <tr>
@@ -298,6 +418,47 @@ const rangeEnd = computed(() =>
               </tr>
             </tbody>
           </table>
+          </div>
+
+          <aside v-if="facets.length || facetError" class="lg:w-64 lg:shrink-0">
+            <p v-if="facetError" class="mb-2 rounded border border-red-300 bg-red-50 p-2 text-xs text-red-800">{{ facetError }}</p>
+            <div
+              v-for="f in facets"
+              :key="f.column"
+              class="mb-3 rounded border border-slate-200 p-2 text-xs"
+              :data-facet="f.column"
+            >
+              <h3 class="mb-1 font-semibold">
+                {{ f.column }}
+                <span class="font-normal text-slate-400">{{ f.ms.toFixed(0) }} ms</span>
+              </h3>
+              <ul class="space-y-0.5">
+                <li v-for="v in visibleFacetValues(f)" :key="String(v.value)">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-2 rounded px-1 text-left hover:bg-slate-100"
+                    :class="isFacetSelected(f.column, v.value) ? 'bg-slate-200 font-semibold' : ''"
+                    :title="isFacetSelected(f.column, v.value) ? 'Remove filter' : 'Filter by this value'"
+                    @click="toggleFacet(f.column, v.value)"
+                  >
+                    <span class="truncate">
+                      <span v-if="isFacetSelected(f.column, v.value)">✓ </span>{{ facetLabel(f.column, v.value) }}
+                    </span>
+                    <span class="shrink-0 tabular-nums text-slate-500">{{ v.n.toLocaleString() }}</span>
+                  </button>
+                </li>
+              </ul>
+              <button
+                v-if="f.values.length > 10"
+                type="button"
+                class="mt-1 px-1 text-blue-700 hover:underline"
+                @click="toggleFacetExpanded(f.column)"
+              >
+                {{ expandedFacets[f.column] ? 'show top 10' : `show ${f.values.length - 10} more` }}
+              </button>
+              <p v-if="f.truncated" class="mt-1 px-1 text-slate-400">top {{ FACET_LIMIT }} values</p>
+            </div>
+          </aside>
         </div>
 
         <p class="mt-2 text-xs text-slate-500">
