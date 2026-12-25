@@ -73,6 +73,21 @@ export class WasmEngine implements Engine {
     await this.db.registerFileURL(table.name, table.source, duckdb.DuckDBDataProtocol.HTTP, false)
   }
 
+  async attachLake(alias: string, catalogUrl: string): Promise<void> {
+    if (!this.conn) throw new Error('engine not initialised')
+    const t0 = performance.now()
+    // ducklake is not compiled into duckdb-wasm; it is fetched from extensions.duckdb.org
+    // for the engine's exact version (v1.5.4 for this Wasm build) and cached by the browser.
+    await this.conn.query('INSTALL ducklake')
+    await this.conn.query('LOAD ducklake')
+    this.bootTimings.ducklakeLoadMs = performance.now() - t0
+    const t1 = performance.now()
+    await this.conn.query(
+      `ATTACH IF NOT EXISTS 'ducklake:${catalogUrl.replaceAll("'", "''")}' AS ${quoteIdent(alias)} (READ_ONLY)`,
+    )
+    this.bootTimings.attachLakeMs = performance.now() - t1
+  }
+
   async query(sql: string): Promise<QueryResult> {
     if (!this.conn) throw new Error('engine not initialised')
     const t0 = performance.now()

@@ -40,16 +40,38 @@ pnpm dev            # http://localhost:3000
 
 To use object storage instead, copy `.env.example` to `.env`, fill in the R2/S3 values, upload the file with `pnpm upload:data data/taxi/yellow_tripdata_2024-01.parquet taxi`, apply `infra/r2-cors.json` to the bucket, and change the table `source` in `config/datasets.json` to the public HTTPS URL.
 
+## Milestone 2: frozen DuckLake
+
+Milestone 2 attaches datasets through a Frozen DuckLake catalog (metadata only; Parquet
+files stay where they are). The app is configured for local dev already, so after the
+milestone 1 steps above build the catalog and reload the page:
+
+```bash
+# builds data/lake/nyc-taxi.ducklake pointing at http://localhost:8787/taxi/...
+pnpm lake:build \
+  --catalog data/lake/nyc-taxi.ducklake \
+  --base-url http://localhost:8787 \
+  --table yellow_trips_2024_01=taxi/yellow_tripdata_2024-01.parquet
+```
+
+`pnpm lake:build` runs `scripts/build_lake.py` with Python `duckdb==1.5.4` via uv — it must
+match the DuckDB version in DuckDB-Wasm, because a catalog written by a newer DuckDB cannot
+be opened in the browser. The `.ducklake` file lives under `data/lake/` so the existing
+`pnpm serve:data` serves it too. On R2, upload the Parquet files under `taxi/` and the
+catalog under `lake/`, then set `lake.catalog` in `config/datasets.json` to the public HTTPS
+URL. See `notes/spike-2-results.md` for measurements and findings.
+
 ## Layout
 
 ```
 app/
-  pages/index.vue         milestone-1 spike page (timings + sample rows)
-  lib/engine/types.ts     Engine interface (query, registerTable, listTables, describeTable)
+  pages/index.vue         spike page (lake attach timings + sample rows)
+  lib/engine/types.ts     Engine interface (query, registerTable, attachLake, listTables, describeTable)
   lib/engine/wasm.ts      DuckDB-Wasm implementation
   lib/config/             typed dataset config loader
   composables/useDuckDB.ts singleton engine
 config/datasets.json      dataset + table registry (add any dataset here)
+scripts/build_lake.py     writes a frozen DuckLake catalog (uv + python duckdb 1.5.4)
 scripts/serve-data.ts     local Range/CORS server (with /__stats)
 scripts/check-remote.ts   checks 206 + CORS headers on a remote URL
 scripts/upload-data.ts    S3-API upload (R2 by default)
@@ -69,3 +91,5 @@ pnpm generate       # static output in .output/public
 - DuckDB-Wasm is pinned at `1.33.1-dev57.0` (npm) because GitHub release `v1.33.0` has no npm package.
 - TypeScript is pinned to `~5.9` (`vue-tsc` doesn't work with the npm `latest` TypeScript 7 yet).
 - Remote tables are registered with the JS filesystem (`registerFileURL`) rather than read through the SQL `httpfs` extension; measured byte ranges work with the former, while the extension downloaded the whole file.
+- Frozen DuckLake catalogs are built with Python `duckdb==1.5.4` (the version bundled in DuckDB-Wasm) because newer DuckDB writes catalog files the browser engine cannot open.
+- `ducklake` is loaded at runtime from extensions.duckdb.org (`INSTALL ducklake; LOAD ducklake`); self-hosting the Wasm extension is deferred until the app needs to run fully offline.
