@@ -108,12 +108,23 @@ outside the top 50 is still fetched and shown. `_format=json` includes the same 
 object. See `notes/spike-4-results.md` for the SQL and benchmark numbers (~0.6–1.0 s for three
 facets over 3M rows on r2.dev).
 
+## Milestone 5: profile view
+
+`/d/<dataset>/<table>/profile` runs `SUMMARIZE SELECT * FROM <table>` and shows one row per
+column with `column_name`, `column_type`, `min`, `max`, `approx_unique`, `avg`, `std`, `q25`,
+`q50`, `q75`, `count`, `null_percentage`, plus a summary line (columns, rows, SUMMARIZE ms).
+The profile page has `_format=json` with `{ url, table, rowCount, columnCount, elapsedMs,
+columns }`. The table page links to it next to the table name. On R2 the 3M-row profile takes
+~23–25 s (all 19 columns are read and exact quantiles computed); a pre-aggregated summary or
+sampled profile is the planned fix. See `notes/spike-5-results.md`.
+
 ## Layout
 
 ```
 app/
   pages/index.vue                  dataset/table list
-  pages/d/[datasetId]/[table].vue  URL-driven table view (sort, filters, paging, JSON)
+  pages/d/[datasetId]/[table]/index.vue    URL-driven table view (sort, filters, facets, paging, JSON)
+  pages/d/[datasetId]/[table]/profile.vue  SUMMARIZE profile view (+ JSON)
   lib/table.ts                     URL state parse/serialize, SQL builder, cell formatting
   lib/engine/types.ts     Engine interface (query, registerTable, attachLake, listTables, describeTable)
   lib/engine/wasm.ts      DuckDB-Wasm implementation
@@ -146,3 +157,5 @@ pnpm generate       # static output in .output/public
 - Table view state lives entirely in the query string as `page`, `page_size`, `sort`, `order`, `f.<column>[__op]=value`, and `_format=json`; filters are prefixed `f.` so a column name can never collide with a view control. Unknown columns error rather than being silently dropped.
 - The JSON view is rendered client-side inside the SPA (the URL ends in `_format=json`, not `.json`); real content-negotiated JSON would need a server or pre-generated files.
 - Facets are config-driven (`facets` on a table) and use the existing `f.<column>=<value>` filter in the URL; there is no `_facet=` URL parameter yet. Facet counts exclude the facet's own column filters and omit NULLs; every filter change re-runs one full-scan `GROUP BY` per facet.
+- The profile view is a separate route (`/d/<dataset>/<table>/profile`) rather than a tab/query param, so every view stays a plain URL; the table page moved to `[table]/index.vue` to make the two sibling routes.
+- DECIMAL values are converted from Arrow's 128-bit words using the column scale in `engine/wasm.ts` (so `SUMMARIZE`'s `null_percentage` renders as `4.73%`); precision > 15 becomes a string to avoid losing digits.

@@ -287,6 +287,7 @@ const rangeEnd = computed(() =>
         <code class="rounded bg-slate-100 px-1">{{ table.name }}</code>
         <span v-if="dataset.lake"> · catalog <span class="break-all">{{ dataset.lake.catalog }}</span></span>
         <span v-else-if="table.source"> · source <span class="break-all">{{ table.source }}</span></span>
+        · <NuxtLink :to="`${route.path.replace(/\/$/, '')}/profile`" class="text-blue-700 hover:underline">Profile</NuxtLink>
       </p>
 
       <p v-if="error" class="mt-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{{ error }}</p>

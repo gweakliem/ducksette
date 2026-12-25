@@ -24,15 +24,61 @@ function normalizeValue(v: unknown): unknown {
     return v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString()
   }
   if (Array.isArray(v)) return v.map(normalizeValue)
+  if (ArrayBuffer.isView(v)) return Array.from(v as unknown as ArrayLike<number>, (x) => Number(x))
   if (v && typeof v === 'object' && !(v instanceof Date)) {
     return normalizeRow(v as Record<string, unknown>)
   }
   return v
 }
 
-function normalizeRow(row: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Arrow decimals arrive as 128-bit little-endian word arrays (Uint32Array, or
+ * an object with numeric keys after toJSON). Convert them using the scale from
+ * the column's Arrow type; return a number when the precision fits safely in a
+ * double and a string otherwise.
+ */
+function normalizeDecimal(v: unknown, precision: number, scale: number): unknown {
+  if (v === null || v === undefined) return v
+  const words: ArrayLike<number> =
+    ArrayBuffer.isView(v) || Array.isArray(v)
+      ? (v as ArrayLike<number>)
+      : Array.from({ length: 4 }, (_, i) => Number((v as Record<string, number>)[i] ?? 0))
+  let big = 0n
+  for (let i = words.length - 1; i >= 0; i--) big = (big << 32n) + BigInt(words[i]! >>> 0)
+  // two's complement 128-bit
+  if (big >= 1n << 127n) big -= 1n << 128n
+  const sign = big < 0n ? -1 : 1
+  const abs = big < 0n ? -big : big
+  if (precision <= 15) {
+    const n = Number(abs) / 10 ** scale
+    return sign * n
+  }
+  const digits = abs.toString().padStart(scale + 1, '0')
+  const whole = digits.slice(0, digits.length - scale)
+  const frac = scale > 0 ? `.${digits.slice(digits.length - scale)}` : ''
+  return `${sign < 0 ? '-' : ''}${whole}${frac}`
+}
+
+function decimalSpecs(fields: readonly { name: string; type: unknown }[] | undefined) {
+  const specs = new Map<string, { precision: number; scale: number }>()
+  for (const f of fields ?? []) {
+    const t = f.type as { precision?: number; scale?: number } | undefined
+    if (t && typeof t.precision === 'number' && typeof t.scale === 'number') {
+      specs.set(f.name, { precision: t.precision, scale: t.scale })
+    }
+  }
+  return specs
+}
+
+function normalizeRow(
+  row: Record<string, unknown>,
+  decimals?: Map<string, { precision: number; scale: number }>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(row)) out[k] = normalizeValue(v)
+  for (const [k, v] of Object.entries(row)) {
+    const spec = decimals?.get(k)
+    out[k] = spec ? normalizeDecimal(v, spec.precision, spec.scale) : normalizeValue(v)
+  }
   return out
 }
 
@@ -97,9 +143,10 @@ export class WasmEngine implements Engine {
       type: String(f.type),
       nullable: f.nullable,
     }))
+    const decimals = decimalSpecs(table.schema.fields)
     const rows = table
       .toArray()
-      .map((r) => normalizeRow((r as unknown as { toJSON(): Record<string, unknown> }).toJSON()))
+      .map((r) => normalizeRow((r as unknown as { toJSON(): Record<string, unknown> }).toJSON(), decimals))
     return { columns, rows, elapsedMs: performance.now() - t0 }
   }
 

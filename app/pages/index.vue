@@ -19,6 +19,9 @@ const cfg = siteConfig()
               {{ t.title ?? t.name }}
             </NuxtLink>
             <code class="ml-2 rounded bg-slate-100 px-1 text-xs">{{ t.name }}</code>
+            <NuxtLink :to="`/d/${ds.id}/${t.name}/profile`" class="ml-2 text-xs text-blue-700 hover:underline">
+              profile
+            </NuxtLink>
           </li>
         </ul>
       </li>
