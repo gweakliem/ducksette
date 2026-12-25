@@ -52,11 +52,19 @@ export function tableSource(dataset: DatasetConfig, t: TableConfig): string {
   return `${reader}('${(t.source ?? '').replaceAll("'", "''")}')`
 }
 
-/** Start-up steps an engine needs before a dataset's tables are queryable. */
+const prepared = new WeakMap<object, Set<string>>()
+
+/** Start-up steps an engine needs before a dataset's tables are queryable. Idempotent per engine+dataset. */
 export async function prepareDataset(
   engine: import('../engine/types').Engine,
   dataset: DatasetConfig,
 ): Promise<void> {
+  let done = prepared.get(engine)
+  if (!done) {
+    done = new Set<string>()
+    prepared.set(engine, done)
+  }
+  if (done.has(dataset.id)) return
   if (dataset.lake) {
     await engine.attachLake(dataset.lake.alias, dataset.lake.catalog)
   }
@@ -65,4 +73,5 @@ export async function prepareDataset(
       await engine.registerTable({ name: t.name, source: t.source, format: t.format ?? 'parquet' })
     }
   }
+  done.add(dataset.id)
 }

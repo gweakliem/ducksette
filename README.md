@@ -74,11 +74,35 @@ node --experimental-strip-types scripts/check-remote.ts "$R2_PUBLIC_URL/lake/nyc
 
 See `notes/spike-2-results.md` for measurements and findings.
 
+## Milestone 3: URL-driven table view
+
+`/` lists datasets/tables; `/d/<dataset>/<table>` is the table view. Every view is
+reproducible from its URL — the query string holds the whole view state:
+
+```
+/d/nyc-taxi/yellow_trips_2024_01?page=2&page_size=50&sort=fare_amount&order=desc&f.payment_type=1&f.trip_distance__gt=10
+```
+
+- `page` (1-based), `page_size` (10 / 25 / 50 / 100, default 25), `sort`, `order` (`asc` default, `desc`)
+- `f.<column>=<value>` — exact filter; operators as a suffix: `f.<column>__ne`, `__gt`, `__gte`,
+  `__lt`, `__lte`, `__contains` (case-insensitive substring). Unknown columns produce an error state.
+- `_format=json` — JSON rendering of the same result (columns, rows, total, filters, sort), linked
+  from the table toolbar. It is rendered client-side as text by the SPA, not a separate HTTP response.
+- Sorting: click a column header (click again to reverse). Filters: add/edit in the form above the
+  table; changes update the URL and re-run the query.
+
+Deep links work on static hosting through the SPA fallback: `pnpm generate` emits `200.html`
+and `404.html`, so a host that maps unknown paths to `200.html` (Cloudflare Pages
+`not_found_handling: single-page-application`, Netlify `/* /200.html 200`) serves
+`/d/<dataset>/<table>` directly. See `notes/spike-3-results.md`.
+
 ## Layout
 
 ```
 app/
-  pages/index.vue         spike page (lake attach timings + sample rows)
+  pages/index.vue                  dataset/table list
+  pages/d/[datasetId]/[table].vue  URL-driven table view (sort, filters, paging, JSON)
+  lib/table.ts                     URL state parse/serialize, SQL builder, cell formatting
   lib/engine/types.ts     Engine interface (query, registerTable, attachLake, listTables, describeTable)
   lib/engine/wasm.ts      DuckDB-Wasm implementation
   lib/config/             typed dataset config loader
@@ -88,6 +112,7 @@ scripts/build_lake.py     writes a frozen DuckLake catalog (uv + python duckdb 1
 scripts/serve-data.ts     local Range/CORS server (with /__stats)
 scripts/check-remote.ts   checks 206 + CORS headers on a remote URL
 scripts/upload-data.ts    S3-API upload (R2 by default)
+scripts/put-cors.ts       applies infra/r2-cors.json via S3 PutBucketCors
 infra/r2-cors.json        bucket CORS rules
 notes/                    spike results
 ```
@@ -106,3 +131,5 @@ pnpm generate       # static output in .output/public
 - Remote tables are registered with the JS filesystem (`registerFileURL`) rather than read through the SQL `httpfs` extension; measured byte ranges work with the former, while the extension downloaded the whole file.
 - Frozen DuckLake catalogs are built with Python `duckdb==1.5.4` (the version bundled in DuckDB-Wasm) because newer DuckDB writes catalog files the browser engine cannot open.
 - `ducklake` is loaded at runtime from extensions.duckdb.org (`INSTALL ducklake; LOAD ducklake`); self-hosting the Wasm extension is deferred until the app needs to run fully offline.
+- Table view state lives entirely in the query string as `page`, `page_size`, `sort`, `order`, `f.<column>[__op]=value`, and `_format=json`; filters are prefixed `f.` so a column name can never collide with a view control. Unknown columns error rather than being silently dropped.
+- The JSON view is rendered client-side inside the SPA (the URL ends in `_format=json`, not `.json`); real content-negotiated JSON would need a server or pre-generated files.
