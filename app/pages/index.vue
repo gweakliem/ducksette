@@ -11,7 +11,12 @@ const cfg = siteConfig()
 
     <ul class="mt-4 space-y-6">
       <li v-for="ds in cfg.datasets" :key="ds.id">
-        <h2 class="text-lg font-medium">{{ ds.title }}</h2>
+        <h2 class="text-lg font-medium">
+          {{ ds.title }}
+          <NuxtLink :to="`/sql/${ds.id}`" class="ml-2 text-xs font-normal text-blue-700 hover:underline">
+            SQL editor
+          </NuxtLink>
+        </h2>
         <p v-if="ds.description" class="mt-1 text-sm text-slate-600">{{ ds.description }}</p>
         <ul class="mt-2 space-y-1">
           <li v-for="t in ds.tables" :key="t.name">

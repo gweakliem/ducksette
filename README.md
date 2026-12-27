@@ -175,6 +175,21 @@ enable Pages once (`gh api -X POST repos/<owner>/<repo>/pages -f build_type=work
 `NUXT_APP_BASE_URL` in the workflow. Deep links rely on GitHub Pages serving the SPA-shell
 `404.html`. See `notes/deploy-results.md`.
 
+## Milestone 9: SQL editor
+
+`/sql/<dataset>` is a read-only ad-hoc SQL editor. The statement lives in the URL as
+`?sql=<url-encoded SQL>`, so every result is a link; `/sql/<dataset>` with no `sql` runs a
+starter `SELECT * FROM <first table> LIMIT 20`. The textarea runs on Run or ⌘/Ctrl+Enter,
+errors are shown inline, HTML results cap at 500 rows, and `_format=json` returns
+`{ url, dataset, sql, rowCount, elapsedMs, columns, rows }`. A schema sidebar lists each
+table and its columns (click to insert). `lib/sql.ts` `checkReadOnlySql` allows one
+statement starting with `SELECT/WITH/FROM/...` and rejects write/DDL/attach/IO keywords
+(comments and literals are masked first), so the editor cannot accidentally write or
+trigger full-file `COPY`/`CREATE AS` scans. `prepareDataset` now shares one in-flight
+promise per engine+dataset so parallel query + schema loads attach the lake once.
+`/sql` lists datasets, and `/` and the table page link to it. See
+`notes/sql-editor-results.md`.
+
 ## Visualizations
 
 Canned queries can carry `charts`: a list of `{ id, title, description, spec }` where `spec`
@@ -195,7 +210,10 @@ app/
   pages/d/[datasetId]/[table]/index.vue    URL-driven table view (sort, filters, facets, paging, JSON)
   pages/d/[datasetId]/[table]/profile.vue  SUMMARIZE profile view (+ JSON)
   pages/q/[datasetId]/[queryId].vue        canned query view (+ params, charts, JSON)
+  pages/sql/index.vue                      SQL editor dataset picker
+  pages/sql/[datasetId].vue                ad-hoc read-only SQL editor (+ schema sidebar, JSON)
   components/ChartView.vue                 lazy Vega-Lite chart renderer (vega-embed)
+  lib/sql.ts                       read-only SQL guard, row cap, default LIMIT
   lib/table.ts                     URL state parse/serialize, SQL builder, cell formatting
   lib/query.ts                     canned-query param resolution and SQL literal substitution
   lib/charts.ts                    chart spec preparation for rendering / JSON
@@ -240,5 +258,6 @@ pnpm generate       # static output in .output/public
 - DECIMAL values are converted from Arrow's 128-bit words using the column scale in `engine/wasm.ts` (so `SUMMARIZE`'s `null_percentage` renders as `4.73%`); precision > 15 becomes a string to avoid losing digits.
 - Canned queries are dataset-scoped config entries at `/q/<dataset>/<id>` with `$name` parameters supplied as URL query params (Datasette uses `:name`; DuckDB's native named-parameter syntax is `$name`). Values are substituted as escaped SQL literals rather than bound prepared parameters for now — safe against injection because non-numeric values are always quoted, but a `$token` inside a SQL string literal would also be substituted.
 - Visualizations are Vega-Lite specs in config on canned queries (not a built-in chart builder, and no datasette-vega-style chart controls); `vega-embed` is lazy-loaded so the main bundle is unchanged. Table-view charts are deferred because a paginated table page is not a meaningful chart dataset without its own aggregate query.
+- The SQL editor is a read-only, URL-addressed page (`/sql/<dataset>?sql=...`) on the same engine rather than a notebook-style workbench (the design's "publishing target, not authoring end" line): a single statement per query, enforced by `checkReadOnlySql` (allowed leading verbs, forbidden write/DDL/IO keywords, masked literals/comments); the URL stores the raw statement so reload/share reproduces the result, and submitting the dataset's starter query omits `sql=` to keep the URL clean. Results are materialised in Wasm memory, so the page caps HTML at 500 rows, returns all rows in JSON, and hints at `LIMIT`; it is a light guard, not a SQL sandbox. `prepareDataset` memoises the in-flight promise so the query and schema sidebar share one lake attach.
 - Prepare is a separate Python/uv package (`prepare/`) pinned to `duckdb==1.5.4`, driven by a JSON spec rather than CLI flags per table; `build` does layout + catalog, and `catalog` rebuilds just the catalog because DuckLake checks each file URL with an HTTP HEAD when adding it. Partitioned tables get their schema from the input `DESCRIBE` (including partition columns) and files are added with `hive_partitioning := true`. `COPY` runs single-threaded so `ORDER BY` yields globally sorted row groups. The demo dataset's catalog now points at the prepared layout under `prepared/` on R2.
 - Deploy is split by what needs credentials: data publishing is a local command (`pnpm deploy`, R2 keys from `.env`) and the SPA is built and deployed by GitHub Actions on push to `main`, with no R2 secrets in CI. Data is published before the SPA so the catalog URL in `config/datasets.json` exists when the build goes live. The SPA uses `app.baseURL` from `NUXT_APP_BASE_URL` (`/ducksette/` on Pages) and relies on GitHub Pages serving the SPA-shell `404.html` for deep links; the R2 bucket CORS list names the production origin explicitly.

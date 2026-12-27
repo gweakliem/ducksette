@@ -99,26 +99,39 @@ export function tableSource(dataset: DatasetConfig, t: TableConfig): string {
   return `${reader}('${(t.source ?? '').replaceAll("'", "''")}')`
 }
 
-const prepared = new WeakMap<object, Set<string>>()
+const prepared = new WeakMap<object, Map<string, Promise<void>>>()
 
-/** Start-up steps an engine needs before a dataset's tables are queryable. Idempotent per engine+dataset. */
+/**
+ * Start-up steps an engine needs before a dataset's tables are queryable.
+ * Idempotent per engine+dataset; concurrent callers share the same in-flight
+ * promise so a page that runs a query and loads schema in parallel only
+ * attaches the lake once.
+ */
 export async function prepareDataset(
   engine: import('../engine/types').Engine,
   dataset: DatasetConfig,
 ): Promise<void> {
-  let done = prepared.get(engine)
-  if (!done) {
-    done = new Set<string>()
-    prepared.set(engine, done)
+  let map = prepared.get(engine)
+  if (!map) {
+    map = new Map()
+    prepared.set(engine, map)
   }
-  if (done.has(dataset.id)) return
-  if (dataset.lake) {
-    await engine.attachLake(dataset.lake.alias, dataset.lake.catalog)
+  let pending = map.get(dataset.id)
+  if (!pending) {
+    pending = (async () => {
+      if (dataset.lake) {
+        await engine.attachLake(dataset.lake.alias, dataset.lake.catalog)
+      }
+      for (const t of dataset.tables) {
+        if (t.source) {
+          await engine.registerTable({ name: t.name, source: t.source, format: t.format ?? 'parquet' })
+        }
+      }
+    })()
+    map.set(dataset.id, pending)
+    pending.catch(() => {
+      if (map!.get(dataset.id) === pending) map!.delete(dataset.id)
+    })
   }
-  for (const t of dataset.tables) {
-    if (t.source) {
-      await engine.registerTable({ name: t.name, source: t.source, format: t.format ?? 'parquet' })
-    }
-  }
-  done.add(dataset.id)
+  await pending
 }
