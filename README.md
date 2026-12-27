@@ -153,6 +153,28 @@ catalog` rebuilds only the catalog after upload or a `base_url` change.
 now built this way: sorted by `tpep_pickup_datetime`, partitioned by `payment_type`, catalog
 at `.../prepared/lake/nyc-taxi.ducklake`. See `notes/prepare-results.md`.
 
+## Milestone 8: deploy
+
+The site is live at https://eighty-twenty.net/ducksette/ (GitHub Pages) with data served from
+R2. Two steps publish everything:
+
+```bash
+pnpm deploy          # data: prepare -> upload Parquet -> rebuild catalog at public URL -> upload -> verify
+git push origin main # SPA: GitHub Actions runs pnpm generate with NUXT_APP_BASE_URL=/ducksette/ and deploys Pages
+```
+
+`config/deploy/<dataset>.json` (`{ dataset, prepare, data_prefix, site_url }`) drives
+`scripts/deploy.ts`, which shells out to `ducksette-prepare`, uploads with `scripts/lib/r2.ts`
+and HEAD-checks every public URL. `.github/workflows/pages.yml` builds the SPA on push to
+`main` (or `gh workflow run pages.yml`) and deploys `.output/public` with
+`actions/deploy-pages`. `nuxt.config.ts` sets `app.baseURL` from `NUXT_APP_BASE_URL` (default
+`/`) for project-path hosting.
+
+For a sub-path deploy: add the site origin to `infra/r2-cors.json` and run `pnpm cors:put`,
+enable Pages once (`gh api -X POST repos/<owner>/<repo>/pages -f build_type=workflow`), and set
+`NUXT_APP_BASE_URL` in the workflow. Deep links rely on GitHub Pages serving the SPA-shell
+`404.html`. See `notes/deploy-results.md`.
+
 ## Visualizations
 
 Canned queries can carry `charts`: a list of `{ id, title, description, spec }` where `spec`
@@ -183,7 +205,11 @@ app/
   composables/useDuckDB.ts singleton engine
 config/datasets.json      dataset + table registry (add any dataset here)
 config/prepare/nyc-taxi.json  prepare spec: input, sort, partitions, row group size, base_url
+config/deploy/nyc-taxi.json   deploy spec: dataset, prepare spec, R2 prefix, site URL
 prepare/                  Python/uv prepare CLI (ducksette_prepare package)
+.github/workflows/pages.yml   build the SPA and deploy to GitHub Pages
+scripts/deploy.ts         pnpm deploy: prepare, upload data + catalog, verify public URLs
+scripts/lib/r2.ts         shared S3-API upload helpers (R2 by default)
 scripts/build_lake.py     writes a frozen DuckLake catalog (uv + python duckdb 1.5.4)
 scripts/serve-data.ts     local Range/CORS server (with /__stats)
 scripts/check-remote.ts   checks 206 + CORS headers on a remote URL
@@ -215,3 +241,4 @@ pnpm generate       # static output in .output/public
 - Canned queries are dataset-scoped config entries at `/q/<dataset>/<id>` with `$name` parameters supplied as URL query params (Datasette uses `:name`; DuckDB's native named-parameter syntax is `$name`). Values are substituted as escaped SQL literals rather than bound prepared parameters for now — safe against injection because non-numeric values are always quoted, but a `$token` inside a SQL string literal would also be substituted.
 - Visualizations are Vega-Lite specs in config on canned queries (not a built-in chart builder, and no datasette-vega-style chart controls); `vega-embed` is lazy-loaded so the main bundle is unchanged. Table-view charts are deferred because a paginated table page is not a meaningful chart dataset without its own aggregate query.
 - Prepare is a separate Python/uv package (`prepare/`) pinned to `duckdb==1.5.4`, driven by a JSON spec rather than CLI flags per table; `build` does layout + catalog, and `catalog` rebuilds just the catalog because DuckLake checks each file URL with an HTTP HEAD when adding it. Partitioned tables get their schema from the input `DESCRIBE` (including partition columns) and files are added with `hive_partitioning := true`. `COPY` runs single-threaded so `ORDER BY` yields globally sorted row groups. The demo dataset's catalog now points at the prepared layout under `prepared/` on R2.
+- Deploy is split by what needs credentials: data publishing is a local command (`pnpm deploy`, R2 keys from `.env`) and the SPA is built and deployed by GitHub Actions on push to `main`, with no R2 secrets in CI. Data is published before the SPA so the catalog URL in `config/datasets.json` exists when the build goes live. The SPA uses `app.baseURL` from `NUXT_APP_BASE_URL` (`/ducksette/` on Pages) and relies on GitHub Pages serving the SPA-shell `404.html` for deep links; the R2 bucket CORS list names the production origin explicitly.
