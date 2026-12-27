@@ -1,9 +1,9 @@
-// Upload a local file or a directory tree to R2.
+// Upload a local file or a directory tree to the configured S3-compatible bucket.
 // usage: upload-data.ts <local-file-or-dir> [key-prefix]
 //   file -> <prefix>/<basename>
 //   dir  -> <prefix>/<relative path under dir>
 
-import { uploadPath } from './lib/r2.ts'
+import { uploadPath } from './lib/storage.ts'
 
 const [target, prefix = 'taxi'] = process.argv.slice(2)
 if (!target) {

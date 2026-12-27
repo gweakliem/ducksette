@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { readFile, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
-import { r2Config, uploadPath, walkFiles } from './lib/r2.ts'
+import { storageConfig, uploadPath, walkFiles } from './lib/storage.ts'
 
 interface PrepareSpec {
   dataset: string
@@ -39,7 +39,7 @@ if (prepare.dataset !== deploy.dataset) {
   process.exit(1)
 }
 
-const { publicBase } = r2Config()
+const { publicBase } = storageConfig()
 const dataPrefix = deploy.data_prefix.replace(/^\/+|\/+$/g, '')
 const dataBase = `${publicBase}/${dataPrefix}`
 const outDir = prepare.out
@@ -92,7 +92,7 @@ try {
   ])
   donePrepare()
 
-  const doneParquetUpload = step('upload Parquet to R2')
+  const doneParquetUpload = step('upload Parquet to object storage')
   await uploadPath(parquetDir, `${dataPrefix}/parquet`, console.log)
   doneParquetUpload()
 
@@ -111,7 +111,7 @@ try {
   ])
   doneCatalog()
 
-  const doneCatalogUpload = step('upload catalog to R2')
+  const doneCatalogUpload = step('upload catalog to object storage')
   await uploadPath(lakeDir, `${dataPrefix}/lake`, console.log)
   doneCatalogUpload()
 
@@ -128,7 +128,7 @@ try {
   ])
   doneSummary()
 
-  const doneSummaryUpload = step('upload summary artifact to R2')
+  const doneSummaryUpload = step('upload summary artifact to object storage')
   await uploadPath(summaryDir, `${dataPrefix}/summary`, console.log)
   doneSummaryUpload()
 

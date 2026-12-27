@@ -8,7 +8,7 @@ See `ducksette-design.md` for the design notes, `docs/decisions.md` for implemen
 
 - Node.js 24+ and pnpm 12. Install pnpm with `curl -fsSL https://get.pnpm.io/install.sh | sh -` (standalone, no Node needed), `npx get-pnpm`, or `npm install -g pnpm@latest`; verify with `pnpm --version`.
 - [uv](https://docs.astral.sh/uv/) for the Python prepare CLI (`prepare/`, pinned to `duckdb==1.5.4`; uv installs Python 3.11+ itself).
-- For publishing only: a Cloudflare R2 (or S3-compatible) bucket with public read access.
+- For publishing only: a bucket on any S3-compatible object store (Cloudflare R2, AWS S3, Google Cloud Storage via its S3/XML interoperability API, Hugging Face Storage Buckets, MinIO, …) with public read access.
 
 ## Quick start
 
@@ -107,9 +107,21 @@ To browse a single file without preparing anything, omit `lake` and give each ta
 
 ### 4. Publish it (optional)
 
-Data publishing is a local command using credentials in `.env`; the SPA is static and can be built on CI. Cloudflare R2 is the tested target; the upload helpers sign S3 API requests with region `auto` and accept another S3-compatible endpoint via `R2_ENDPOINT`.
+Data publishing is a local command using credentials in `.env`; the SPA is static and can be built on CI. The upload helpers speak the S3 API through `aws4fetch` and work with any S3-compatible endpoint; provider presets cover R2, AWS S3, GCS and Hugging Face Storage Buckets (see the table below).
 
-1. Copy `.env.example` to `.env` and fill in the bucket, account/endpoint, API credentials, and the public base URL (`R2_PUBLIC_URL`: the bucket's public development URL or a connected custom domain, no trailing slash). The bucket must be publicly readable and allow CORS from the site origin with `Range` headers. Put your origins in `infra/r2-cors.json`:
+1. Copy `.env.example` to `.env` and fill in `S3_PROVIDER`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and the public base URL (`S3_PUBLIC_URL`, no trailing slash). The legacy `R2_*` variables are still accepted when only R2 is configured.
+
+   | Provider | `S3_PROVIDER` | API endpoint | Region | Public read URL (`S3_PUBLIC_URL`) |
+   | --- | --- | --- | --- | --- |
+   | Cloudflare R2 | `r2` | `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com` | `auto` | bucket Public Development URL or connected custom domain (required) |
+   | AWS S3 | `s3` | `https://s3.<region>.amazonaws.com` | e.g. `us-east-1` | `https://<bucket>.s3.<region>.amazonaws.com`, CloudFront, or a website endpoint |
+   | Google Cloud Storage | `gcs` | `https://storage.googleapis.com` | `auto` | `https://storage.googleapis.com/<bucket>` (or a custom domain / CDN) |
+   | Hugging Face Storage Buckets | `hf` | `https://<HF_NAMESPACE>.s3.hf.co` | `us-east-1` | `https://huggingface.co/buckets/<namespace>/<bucket>/resolve` |
+   | Other S3-compatible (MinIO, …) | `custom` | `S3_ENDPOINT` (required) | `auto` or set `S3_REGION` | required |
+
+   Set `S3_ENDPOINT` to override the default endpoint, `S3_REGION` to override the signing region, and `S3_FORCE_PATH_STYLE=false` for virtual-hosted AWS S3 addressing (path-style is the default and is required by R2/GCS/HF). Provider credentials: R2 API token (Access Key ID/Secret), AWS IAM keys, GCS HMAC keys (`GOOG1…`), or S3 credentials generated from a Hugging Face access token (`HFAK…`).
+
+   The bucket must be publicly readable and allow CORS from the site origin with `Range` headers. The bucket needs `GET`/`HEAD` with HTTP 206 to `Range`. Put your origins in `infra/cors.json`:
 
    ```json
    {
@@ -123,7 +135,7 @@ Data publishing is a local command using credentials in `.env`; the SPA is stati
    }
    ```
 
-   and apply it with `pnpm cors:put`. `node --experimental-strip-types scripts/check-remote.ts <url>` checks a remote URL for 206 + CORS headers.
+   and apply it with `pnpm cors:put` (S3 `PutBucketCors`; works on R2, S3 and GCS). Hugging Face Storage Buckets do not support `PutBucketCors` through the S3 gateway and custom S3 endpoints may differ, so configure CORS in that provider's console/CDN instead. `node --experimental-strip-types scripts/check-remote.ts <url>` checks a remote URL for 206 + CORS headers.
 
 2. Add `config/deploy/<dataset>.json`:
 
@@ -136,7 +148,7 @@ Data publishing is a local command using credentials in `.env`; the SPA is stati
    }
    ```
 
-3. Run `pnpm deploy config/deploy/my-data.json` (defaults to `config/deploy/nyc-taxi.json`). It builds the Parquet (skipping catalog and summary in this step), uploads Parquet to `${R2_PUBLIC_URL}/${data_prefix}/parquet/...`, rebuilds the DuckLake catalog against that public URL (overriding the prepare spec's `base_url`), uploads the catalog, builds and uploads the summary, then HEAD-verifies every public URL it published. The catalog URL is `${R2_PUBLIC_URL}/${data_prefix}/lake/<dataset>.ducklake`; the summary URL mirrors it under `summary/`. Because the catalog bakes in the serving host, re-run `pnpm deploy` or `pnpm prepare:catalog --base-url <new>` whenever the host changes. `pnpm upload:data <file-or-dir> [prefix]` uploads manually if needed.
+3. Run `pnpm deploy config/deploy/my-data.json` (defaults to `config/deploy/nyc-taxi.json`). It builds the Parquet (skipping catalog and summary in this step), uploads Parquet to `${S3_PUBLIC_URL}/${data_prefix}/parquet/...`, rebuilds the DuckLake catalog against that public URL (overriding the prepare spec's `base_url`), uploads the catalog, builds and uploads the summary, then HEAD-verifies every public URL it published. The catalog URL is `${S3_PUBLIC_URL}/${data_prefix}/lake/<dataset>.ducklake`; the summary URL mirrors it under `summary/`. Because the catalog bakes in the serving host, re-run `pnpm deploy` or `pnpm prepare:catalog --base-url <new>` whenever the host changes. `pnpm upload:data <file-or-dir> [prefix]` uploads manually if needed.
 
 4. Update `config/datasets.json` to the public catalog/summary URLs, then build the SPA:
 
@@ -212,16 +224,16 @@ app/
   composables/useDuckDB.ts                 singleton engine
 config/datasets.json                       dataset + table + query registry
 config/prepare/<dataset>.json              prepare spec (inputs, sort, partitions, row group size, base_url)
-config/deploy/<dataset>.json               deploy spec (dataset, prepare spec, R2 prefix, site URL)
+config/deploy/<dataset>.json               deploy spec (dataset, prepare spec, object key prefix, site URL)
 prepare/                                   Python/uv prepare CLI (ducksette_prepare)
 scripts/deploy.ts                          pnpm deploy: prepare, upload, catalog, summary, verify
-scripts/lib/r2.ts                          S3/R2 upload helpers (aws4fetch)
+scripts/lib/storage.ts                     S3-compatible upload helpers (aws4fetch)
 scripts/serve-data.ts                      local Range/CORS data server with /__stats
 scripts/check-remote.ts                    checks 206 + CORS headers on a remote URL
 scripts/upload-data.ts                     pnpm upload:data
-scripts/put-cors.ts                        applies infra/r2-cors.json
+scripts/put-cors.ts                        applies infra/cors.json
 scripts/build_lake.py                      legacy single-file DuckLake builder used by pnpm lake:build
-infra/r2-cors.json                         bucket CORS rules
+infra/cors.json                            bucket CORS rules
 .github/workflows/pages.yml                build the SPA and deploy to GitHub Pages
 docs/decisions.md                          implementation decisions
 notes/                                     per-milestone results and measurements
@@ -240,7 +252,7 @@ notes/                                     per-milestone results and measurement
 | `pnpm prepare:summary <spec>` | Rebuild only the summary artifact from prepared Parquet |
 | `pnpm deploy [deploy-spec]` | Build + upload + catalog + summary + verify public URLs |
 | `pnpm upload:data <file-or-dir> [prefix]` | Upload a file or directory tree to the bucket |
-| `pnpm cors:put` | Apply `infra/r2-cors.json` to the bucket |
+| `pnpm cors:put` | Apply `infra/cors.json` to the bucket |
 | `pnpm lake:build` | Legacy single-file catalog builder (`scripts/build_lake.py`) |
 
 ## Checks
