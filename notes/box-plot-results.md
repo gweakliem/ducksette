@@ -25,15 +25,15 @@ Filters remove 60,371 trips with `trip_distance <= 0`, 38,341 with `fare_amount 
 distance range and IQR). Remaining: 2,869,658 trips. The 100-mile cap is a sanity filter,
 not a statistical claim.
 
-Local CLI results (DuckDB 2.0.1, 0.14 s):
+Results on the deployed site (`_format=json`, DuckDB-Wasm 1.5.4 over R2, 7.2 s):
 
 | quintile | trips | distance (mi) | fare min | Q1 | median | Q3 | fare max | low whisker | high whisker | outliers |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Q1 | 573,932 | 0.01–0.90 | 0.01 | 5.80 | 6.50 | 7.90 | 820.0 | 2.65 | 11.05 | 29,203 |
-| Q2 | 573,932 | 0.90–1.40 | 0.01 | 8.60 | 9.30 | 10.70 | 350.0 | 5.45 | 13.85 | 34,444 |
-| Q3 | 573,932 | 1.40–2.10 | 0.01 | 10.70 | 12.10 | 14.20 | 500.0 | 5.45 | 19.45 | 15,563 |
-| Q4 | 573,931 | 2.10–3.90 | 0.01 | 14.90 | 17.02 | 19.80 | 650.0 | 7.55 | 27.15 | 15,739 |
-| Q5 | 573,931 | 3.90–99.00 | 0.01 | 27.55 | 38.00 | 59.00 | 2221.3 | 0.01 | 106.17 | 5,327 |
+| Q1 | 573,932 | 0.01–0.90 | 0.01 | 5.80 | 6.50 | 7.90 | 820.0 | 2.65 | 11.05 | 29,291 |
+| Q2 | 573,932 | 0.90–1.40 | 0.01 | 8.60 | 9.30 | 10.70 | 350.0 | 5.45 | 13.85 | 34,472 |
+| Q3 | 573,932 | 1.40–2.10 | 0.01 | 10.70 | 12.10 | 14.20 | 500.0 | 5.45 | 19.45 | 15,685 |
+| Q4 | 573,931 | 2.10–3.90 | 0.01 | 14.90 | 17.00 | 19.80 | 650.0 | 7.55 | 27.15 | 15,718 |
+| Q5 | 573,931 | 3.90–99.00 | 0.01 | 27.55 | 38.00 | 59.00 | 2221.3 | 0.01 | 106.18 | 5,327 |
 
 Notes:
 - `ntile(5)` splits ties at a boundary across adjacent quintiles, so the min/max distance
@@ -42,10 +42,10 @@ Notes:
 - Q5 has `low_whisker = 0.01` because `q1 - 1.5*IQR` is negative and the clamp allows the
   observed minimum. That is truthful to the Tukey-clamp definition used; a floor would
   be a modelling choice not made here.
-- The Wasm engine (DuckDB 1.5.4) computes quantiles with slightly different floating-point
-  results on R2 than the 2.0.1 CLI (e.g. Q4 median 17.00 vs 17.02, Q5 Q1 27.57 vs 27.55,
-  and correspondingly different outlier counts). Both are valid; the page shows the Wasm
-  values.
+- The CLI prototype (DuckDB 2.0.1 on the local Parquet, 0.14 s) gives almost identical stats
+  (Q5 Q1 27.57 vs 27.55, high whisker 106.17 vs 106.18) but slightly different `quantile_cont`
+  rounding, which shifts outlier counts by tens (e.g. Q1 29,203 vs 29,291); the table above
+  uses the Wasm values the page displays.
 
 ## Chart spec
 
@@ -78,8 +78,13 @@ Supporting changes:
   outliers 15,718 in that run).
 - `_format=json` includes `charts: [{id: "fare_boxplot", ..., spec}]` with the 5-layer spec
   and the 5 result rows.
-- Timing local: first run after page load 25.2 s (cold attach + full read of
-  `fare_amount`/`trip_distance` from R2), warm reload 6.3 s query / 8.7 s wall, JSON run 5.6 s.
+- Timing: live site first run 24.8 s (`5 rows · 24768 ms`; cold attach + full read of
+  `fare_amount`/`trip_distance` from R2), live JSON run 7.2 s; local dev warm reload 6.3 s
+  query / 8.7 s wall.
+- Live deploy: Pages run `52047014273` succeeded for commit `ee8cf0d`; the live page
+  `https://eighty-twenty.net/ducksette/q/nyc-taxi/fare_by_distance_quintile` renders 1
+  figure/1 SVG, no chart error, caption and description, `lg:col-span-2`, Q1–Q5 labels, and
+  5 rows; live JSON exposes charts `["fare_boxplot"]` and the 5 quintile rows.
 
 ## Open / possible next steps
 
