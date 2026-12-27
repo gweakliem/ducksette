@@ -57,6 +57,9 @@ Verified 2026-12-26 in Chromium against the deployed R2 lake (nyc-taxi, 2.96M ro
 - Clicking a column in the schema sidebar inserts `VendorID` into the textarea.
 - `pnpm typecheck` and `pnpm generate` pass (prerenders `/`, `/200.html`, `/404.html`,
   `/sql`).
+- Live site after the Pages deploy: `https://eighty-twenty.net/ducksette/sql/nyc-taxi` —
+  starter query renders 20 rows × 19 columns in 3,096 ms cold, schema sidebar has all 19
+  columns, no error state; `/ducksette/` shows the SQL editor link.
 
 ## Limits / next
 
