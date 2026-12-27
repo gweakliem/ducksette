@@ -98,8 +98,10 @@ def scan_table(
 def write_table(con: duckdb.DuckDBPyConnection, table: TableSpec, out_root: Path) -> TableLayout:
     columns = describe_input(con, table)
     target = out_root / "parquet" / table.name
-    if target.exists():
+    if target.is_dir():
         shutil.rmtree(target)
+    elif target.exists():
+        target.unlink()
     target.parent.mkdir(parents=True, exist_ok=True)
 
     select = f"SELECT * FROM {source_sql(table)}"
@@ -111,12 +113,20 @@ def write_table(con: duckdb.DuckDBPyConnection, table: TableSpec, out_root: Path
     options += [
         f"ROW_GROUP_SIZE {table.row_group_size}",
         f"COMPRESSION {table.compression}",
-        "FILENAME_PATTERN 'part_{i}'",
     ]
+    if table.partitions:
+        copy_target = target
+        options.append("FILENAME_PATTERN 'part_{i}'")
+    else:
+        # Without PARTITION_BY, DuckDB's COPY TO treats the target as a file, not
+        # a directory (even with FILENAME_PATTERN). Point it at a fixed file name
+        # so unpartitioned tables still live under parquet/<table>/ and scan_table finds them.
+        target.mkdir(parents=True, exist_ok=True)
+        copy_target = target / "part_0.parquet"
     # Single-threaded COPY so ORDER BY produces globally sorted row groups (good min/max stats).
     con.execute("SET threads=1")
     try:
-        con.execute(f"COPY ({select}) TO {quote_str(str(target))} ({', '.join(options)})")
+        con.execute(f"COPY ({select}) TO {quote_str(str(copy_target))} ({', '.join(options)})")
     finally:
         con.execute("RESET threads")
 

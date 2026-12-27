@@ -11,6 +11,12 @@
       "partitions": ["payment_type"],
       "row_group_size": 122880,
       "compression": "zstd"
+    },
+    {
+      "name": "taxi_zones",
+      "input": "data/taxi/taxi_zone_lookup.csv",
+      "format": "csv",
+      "sort_by": ["LocationID"]
     }
   ]
 }

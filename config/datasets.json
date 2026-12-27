@@ -16,6 +16,12 @@
           "title": "Yellow trips, January 2024",
           "facets": ["payment_type", "passenger_count", "PULocationID"],
           "sortable": ["tpep_pickup_datetime", "trip_distance", "fare_amount"]
+        },
+        {
+          "name": "taxi_zones",
+          "title": "Taxi zones (TLC lookup)",
+          "facets": ["Borough", "service_zone"],
+          "sortable": ["Zone", "Borough", "LocationID"]
         }
       ],
       "queries": [
@@ -115,7 +121,7 @@
         {
           "id": "fare_by_distance_quintile",
           "title": "Fare range by trip-distance quintile",
-          "description": "Fares for five equal-sized groups of trips ordered by trip distance. Trips with non-positive distance or fare, and distances over 100 miles, are excluded.",
+          "description": "A more complex query and plot. Fares for five equal-sized groups of trips ordered by trip distance. Trips with non-positive distance or fare, and distances over 100 miles, are excluded.",
           "sql": "WITH trips AS (\n  SELECT\n    fare_amount,\n    trip_distance,\n    ntile(5) OVER (ORDER BY trip_distance) AS distance_quintile\n  FROM taxi.yellow_trips_2024_01\n  WHERE trip_distance > 0 AND trip_distance <= 100 AND fare_amount > 0\n),\nstats AS (\n  SELECT\n    distance_quintile,\n    count(*) AS trips,\n    min(trip_distance) AS distance_min,\n    max(trip_distance) AS distance_max,\n    min(fare_amount) AS fare_min,\n    max(fare_amount) AS fare_max,\n    quantile_cont(fare_amount, 0.25) AS q1,\n    quantile_cont(fare_amount, 0.5) AS median,\n    quantile_cont(fare_amount, 0.75) AS q3\n  FROM trips\n  GROUP BY 1\n),\nbounded AS (\n  SELECT\n    *,\n    greatest(fare_min, q1 - 1.5 * (q3 - q1)) AS low_whisker,\n    least(fare_max, q3 + 1.5 * (q3 - q1)) AS high_whisker\n  FROM stats\n)\nSELECT\n  b.distance_quintile,\n  'Q' || b.distance_quintile AS quintile,\n  b.trips,\n  round(b.distance_min, 2) AS distance_min,\n  round(b.distance_max, 2) AS distance_max,\n  round(b.fare_min, 2) AS fare_min,\n  round(b.q1, 2) AS q1,\n  round(b.median, 2) AS median,\n  round(b.q3, 2) AS q3,\n  round(b.fare_max, 2) AS fare_max,\n  round(b.low_whisker, 2) AS low_whisker,\n  round(b.high_whisker, 2) AS high_whisker,\n  count(t.fare_amount) FILTER (WHERE t.fare_amount < b.low_whisker OR t.fare_amount > b.high_whisker) AS outliers\nFROM bounded b\nLEFT JOIN trips t USING (distance_quintile)\nGROUP BY ALL\nORDER BY b.distance_quintile",
           "charts": [
             {
@@ -325,6 +331,62 @@
                     }
                   }
                 ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "trips_by_borough",
+          "title": "Trips by pickup borough",
+          "description": "January 2024 yellow taxi trips joined to the TLC taxi zone lookup by PULocationID. Every pickup location in this month maps to a zone.",
+          "sql": "SELECT z.Borough AS borough, count(*) AS trips, round(avg(t.fare_amount), 2) AS avg_fare, round(avg(t.trip_distance), 2) AS avg_distance\nFROM taxi.yellow_trips_2024_01 t\nJOIN taxi.taxi_zones z ON t.PULocationID = z.LocationID\nGROUP BY 1\nORDER BY 2 DESC",
+          "charts": [
+            {
+              "id": "trips_by_borough_bar",
+              "title": "Trips by pickup borough",
+              "spec": {
+                "mark": {
+                  "type": "bar",
+                  "tooltip": true
+                },
+                "encoding": {
+                  "y": {
+                    "field": "borough",
+                    "type": "nominal",
+                    "sort": "-x",
+                    "title": "Pickup borough"
+                  },
+                  "x": {
+                    "field": "trips",
+                    "type": "quantitative",
+                    "title": "Trips"
+                  },
+                  "tooltip": [
+                    {
+                      "field": "borough",
+                      "type": "nominal",
+                      "title": "Borough"
+                    },
+                    {
+                      "field": "trips",
+                      "type": "quantitative",
+                      "format": ",",
+                      "title": "Trips"
+                    },
+                    {
+                      "field": "avg_fare",
+                      "type": "quantitative",
+                      "format": ".2f",
+                      "title": "Avg fare ($)"
+                    },
+                    {
+                      "field": "avg_distance",
+                      "type": "quantitative",
+                      "format": ".2f",
+                      "title": "Avg distance (mi)"
+                    }
+                  ]
+                }
               }
             }
           ]

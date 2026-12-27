@@ -26,10 +26,12 @@ If you already have pnpm 11.10+, upgrade with `pnpm self-update`. Verify with `p
 ```bash
 pnpm install
 
-# 1. Fetch the demo dataset (NYC TLC yellow taxi, Jan 2024, ~50 MB)
+# 1. Fetch the demo dataset (NYC TLC yellow taxi, Jan 2024, ~50 MB) and its zone lookup
 mkdir -p data/taxi
 curl -L -o data/taxi/yellow_tripdata_2024-01.parquet \
   https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet
+curl -L -o data/taxi/taxi_zone_lookup.csv \
+  https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv
 
 # 2. Serve it with Range + CORS (separate terminal)
 pnpm serve:data     # http://localhost:8787/__stats shows bytes sent
@@ -129,8 +131,8 @@ parameters; values come from the URL (`?min_fare=50`) and are substituted as SQL
 (numbers bare, other values quoted, empty → `NULL`). The page shows a parameter form, the
 effective SQL, timing, a results table (capped at 500 rows in HTML) and `_format=json`.
 Validation at config load rejects duplicate ids, undeclared `$params`, and unused params.
-Four NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`,
-`fare_by_distance_quintile`).
+Five NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`,
+`fare_by_distance_quintile`, `trips_by_borough`, the last joining trips to the zone lookup).
 See `notes/spike-6-results.md`.
 
 ## Milestone 7: prepare CLI
@@ -147,7 +149,8 @@ The spec (`config/prepare/nyc-taxi.json`) lists the dataset, `base_url`, output 
 tables: `name`, `input` (Parquet/CSV/JSON path, glob or list), optional `sort_by`,
 `partitions`, `row_group_size` (default 122880) and `compression` (default zstd). `build`
 writes `<out>/parquet/<table>/...` (Hive-style `col=value/part_0.parquet` when partitioned,
-`ORDER BY` on a single thread so row groups are globally sorted), then the summary artifact
+a single `part_0.parquet` when not, with `ORDER BY` on a single thread so row groups are
+globally sorted), then the summary artifact
 (`<out>/summary/<dataset>.duckdb`), then `<out>/lake/<dataset>.ducklake` with absolute URLs
 `${base_url}/parquet/...`, verifying row counts. Because DuckLake HEADs each file when it is
 added, publish the Parquet first (or use `--base-url http://localhost:8787/prepared` with
@@ -224,6 +227,21 @@ missing or broken summary falls back to live queries, and the JSON/HTML report w
 used. For the 3M-row taxi table the profile drops from ~24 s to under 100 ms and the landing
 table page from ~21 s to under 100 ms. See `notes/summary-artifact-results.md`.
 
+## Milestone 12: second table and a join
+
+The demo dataset now has two tables in the same frozen DuckLake: the 2,964,624-row trip
+table and the TLC taxi zone lookup (`taxi_zones`, 265 rows, from
+`taxi_zone_lookup.csv`). `config/datasets.json` lists `taxi_zones` as a table view
+(facets on `Borough` and `service_zone`) and adds the canned query `trips_by_borough`,
+which joins `taxi.taxi_zones` on `PULocationID = LocationID` and returns trips /
+average fare / average distance per pickup borough with a horizontal bar chart. Every
+January 2024 pickup resolves to a zone. Adding an unpartitioned table exposed a prepare
+bug: DuckDB's `COPY TO` without `PARTITION_BY` treats the target path as a file, so
+`write_table` now writes `parquet/<table>/part_0.parquet` explicitly (and cleans stale
+files at the old path). `pnpm deploy` ran end-to-end for the first time, publishing both
+Parquet tables, the two-table catalog and the two-table summary. See
+`notes/second-table-join-results.md`.
+
 ## Visualizations
 
 Canned queries can carry `charts`: a list of `{ id, title, description, spec }` where `spec`
@@ -299,3 +317,4 @@ pnpm generate       # static output in .output/public
 - Prepare is a separate Python/uv package (`prepare/`) pinned to `duckdb==1.5.4`, driven by a JSON spec rather than CLI flags per table; `build` does layout + catalog, and `catalog` rebuilds just the catalog because DuckLake checks each file URL with an HTTP HEAD when adding it. Partitioned tables get their schema from the input `DESCRIBE` (including partition columns) and files are added with `hive_partitioning := true`. `COPY` runs single-threaded so `ORDER BY` yields globally sorted row groups. The demo dataset's catalog now points at the prepared layout under `prepared/` on R2.
 - Deploy is split by what needs credentials: data publishing is a local command (`pnpm deploy`, R2 keys from `.env`) and the SPA is built and deployed by GitHub Actions on push to `main`, with no R2 secrets in CI. Data is published before the SPA so the catalog URL in `config/datasets.json` exists when the build goes live. The SPA uses `app.baseURL` from `NUXT_APP_BASE_URL` (`/ducksette/` on Pages) and relies on GitHub Pages serving the SPA-shell `404.html` for deep links; the R2 bucket CORS list names the production origin explicitly.
 - The summary artifact is a plain DuckDB file (`summary/<dataset>.duckdb`) attached read-only in Wasm, not a second DuckLake: it is a tiny precomputed snapshot of the prepared Parquet, so it is fetched once into Wasm memory (`registerFileBuffer`) rather than range-read. It covers only unfiltered access (count, facets, profile stats, the default first 100 rows); filtered or re-sorted views always go live, and the SPA reports the source per part in HTML and `_format=json`. The stored sample uses an internal `__summary_order` column so page sizes take a stable prefix; ties in the first-column sort remain arbitrary (as they are in live pagination), and a changed dataset requires rebuilding and re-uploading the summary (`pnpm deploy` does both). Facet values are stored as VARCHAR and coerced via the Arrow column type on read; summary facets cover all columns with ≤500 distinct values, not just configured facets.
+- Multiple tables in one dataset share one DuckLake catalog (and one attached `taxi` alias), so joins work in canned queries and the SQL editor; a join across two top-level datasets would need multiple lake attachments. Unpartitioned prepare tables must be written to an explicit `parquet/<table>/part_0.parquet` file because DuckDB's `COPY TO` otherwise writes a regular file at the directory path (even with `FILENAME_PATTERN`), which the next step's `scan_table` cannot find.
