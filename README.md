@@ -127,7 +127,8 @@ parameters; values come from the URL (`?min_fare=50`) and are substituted as SQL
 (numbers bare, other values quoted, empty → `NULL`). The page shows a parameter form, the
 effective SQL, timing, a results table (capped at 500 rows in HTML) and `_format=json`.
 Validation at config load rejects duplicate ids, undeclared `$params`, and unused params.
-Three NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`).
+Four NYC taxi examples are in the config (`trips_by_hour`, `top_zones`, `fare_threshold`,
+`fare_by_distance_quintile`).
 See `notes/spike-6-results.md`.
 
 ## Milestone 7: prepare CLI
@@ -190,17 +191,31 @@ promise per engine+dataset so parallel query + schema loads attach the lake once
 `/sql` lists datasets, and `/` and the table page link to it. See
 `notes/sql-editor-results.md`.
 
+## Milestone 10: box plot by trip-distance quintile
+
+`/q/nyc-taxi/fare_by_distance_quintile` shows the fare distribution across five
+equal-sized groups of trips ordered by `trip_distance` (a box plot). The query computes
+everything in SQL (`ntile(5)` over distance, `quantile_cont` for Q1/median/Q3, whiskers at
+1.5×IQR clamped to the data, outlier counts) and returns five rows; a five-layer Vega-Lite
+spec (`rule` whisker, two `tick` caps, `bar` box, `tick` median) draws them with a tooltip
+carrying the distance range, extremes and outlier count. Trips with non-positive distance
+or fare, or distance over 100 miles, are excluded (2,869,658 of 2,964,624 trips remain).
+Chart validation now accepts layered specs (`layer` array, `mark`+`encoding` per layer),
+and a query with a single chart spans both chart columns. See
+`notes/box-plot-results.md`.
+
 ## Visualizations
 
 Canned queries can carry `charts`: a list of `{ id, title, description, spec }` where `spec`
-is a Vega-Lite spec (`mark` + `encoding`; `data` is replaced with the query's rows).
-`lib/charts.ts` defaults `width: 'container'` and `height: 280`; the chart `title` renders as
-the figure caption. `components/ChartView.vue` lazy-loads `vega-embed` (separate chunk),
-renders SVG with `theme: 'latimes'`, re-renders when rows change (e.g. a `$param` change),
-and shows an inline error for a bad spec. Charts appear in a two-column grid between the
-summary line and the results table; the JSON output includes `charts` alongside `rows`.
-The NYC taxi queries have starter charts (bar, line, horizontal bar). Table-view charts
-are reserved but not rendered yet. See `notes/visualizations-results.md`.
+is a Vega-Lite spec (top-level `mark` + `encoding`, or a `layer` array of specs; `data` is
+replaced with the query's rows). `lib/charts.ts` defaults `width: 'container'` and
+`height: 280`; the chart `title` renders as the figure caption. `components/ChartView.vue`
+lazy-loads `vega-embed` (separate chunk), renders SVG with `theme: 'latimes'`, re-renders
+when rows change (e.g. a `$param` change), and shows an inline error for a bad spec. Charts
+appear in a two-column grid between the summary line and the results table; the JSON output
+includes `charts` alongside `rows`. The NYC taxi queries have starter charts (bar, line,
+horizontal bar) plus the layered box plot. Table-view charts are reserved but not rendered
+yet. See `notes/visualizations-results.md` and `notes/box-plot-results.md`.
 
 ## Layout
 
@@ -257,6 +272,7 @@ pnpm generate       # static output in .output/public
 - The profile view is a separate route (`/d/<dataset>/<table>/profile`) rather than a tab/query param, so every view stays a plain URL; the table page moved to `[table]/index.vue` to make the two sibling routes.
 - DECIMAL values are converted from Arrow's 128-bit words using the column scale in `engine/wasm.ts` (so `SUMMARIZE`'s `null_percentage` renders as `4.73%`); precision > 15 becomes a string to avoid losing digits.
 - Canned queries are dataset-scoped config entries at `/q/<dataset>/<id>` with `$name` parameters supplied as URL query params (Datasette uses `:name`; DuckDB's native named-parameter syntax is `$name`). Values are substituted as escaped SQL literals rather than bound prepared parameters for now — safe against injection because non-numeric values are always quoted, but a `$token` inside a SQL string literal would also be substituted.
+- Box-plot statistics are precomputed in SQL, not with Vega-Lite's `mark: "boxplot"`: that mark aggregates raw rows client-side, which would mean shipping millions of trips to the browser. The canned query returns one row per quintile (quartiles via `quantile_cont`, whiskers clamped to min/max at 1.5×IQR, outlier counts) and a layered spec draws the rule/tick/bar marks. Canned queries can also filter, e.g. the 100-mile distance cap that keeps one 312,722-mile record from dominating the top quintile; ties at a quintile boundary can land on either side, so the distance ranges of adjacent quintiles overlap at the cut value.
 - Visualizations are Vega-Lite specs in config on canned queries (not a built-in chart builder, and no datasette-vega-style chart controls); `vega-embed` is lazy-loaded so the main bundle is unchanged. Table-view charts are deferred because a paginated table page is not a meaningful chart dataset without its own aggregate query.
 - The SQL editor is a read-only, URL-addressed page (`/sql/<dataset>?sql=...`) on the same engine rather than a notebook-style workbench (the design's "publishing target, not authoring end" line): a single statement per query, enforced by `checkReadOnlySql` (allowed leading verbs, forbidden write/DDL/IO keywords, masked literals/comments); the URL stores the raw statement so reload/share reproduces the result, and submitting the dataset's starter query omits `sql=` to keep the URL clean. Results are materialised in Wasm memory, so the page caps HTML at 500 rows, returns all rows in JSON, and hints at `LIMIT`; it is a light guard, not a SQL sandbox. `prepareDataset` memoises the in-flight promise so the query and schema sidebar share one lake attach.
 - Prepare is a separate Python/uv package (`prepare/`) pinned to `duckdb==1.5.4`, driven by a JSON spec rather than CLI flags per table; `build` does layout + catalog, and `catalog` rebuilds just the catalog because DuckLake checks each file URL with an HTTP HEAD when adding it. Partitioned tables get their schema from the input `DESCRIBE` (including partition columns) and files are added with `hive_partitioning := true`. `COPY` runs single-threaded so `ORDER BY` yields globally sorted row groups. The demo dataset's catalog now points at the prepared layout under `prepared/` on R2.

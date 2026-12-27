@@ -110,6 +110,223 @@
               }
             }
           ]
+        },
+        {
+          "id": "fare_by_distance_quintile",
+          "title": "Fare range by trip-distance quintile",
+          "description": "Fares for five equal-sized groups of trips ordered by trip distance. Trips with non-positive distance or fare, and distances over 100 miles, are excluded.",
+          "sql": "WITH trips AS (\n  SELECT\n    fare_amount,\n    trip_distance,\n    ntile(5) OVER (ORDER BY trip_distance) AS distance_quintile\n  FROM taxi.yellow_trips_2024_01\n  WHERE trip_distance > 0 AND trip_distance <= 100 AND fare_amount > 0\n),\nstats AS (\n  SELECT\n    distance_quintile,\n    count(*) AS trips,\n    min(trip_distance) AS distance_min,\n    max(trip_distance) AS distance_max,\n    min(fare_amount) AS fare_min,\n    max(fare_amount) AS fare_max,\n    quantile_cont(fare_amount, 0.25) AS q1,\n    quantile_cont(fare_amount, 0.5) AS median,\n    quantile_cont(fare_amount, 0.75) AS q3\n  FROM trips\n  GROUP BY 1\n),\nbounded AS (\n  SELECT\n    *,\n    greatest(fare_min, q1 - 1.5 * (q3 - q1)) AS low_whisker,\n    least(fare_max, q3 + 1.5 * (q3 - q1)) AS high_whisker\n  FROM stats\n)\nSELECT\n  b.distance_quintile,\n  'Q' || b.distance_quintile AS quintile,\n  b.trips,\n  round(b.distance_min, 2) AS distance_min,\n  round(b.distance_max, 2) AS distance_max,\n  round(b.fare_min, 2) AS fare_min,\n  round(b.q1, 2) AS q1,\n  round(b.median, 2) AS median,\n  round(b.q3, 2) AS q3,\n  round(b.fare_max, 2) AS fare_max,\n  round(b.low_whisker, 2) AS low_whisker,\n  round(b.high_whisker, 2) AS high_whisker,\n  count(t.fare_amount) FILTER (WHERE t.fare_amount < b.low_whisker OR t.fare_amount > b.high_whisker) AS outliers\nFROM bounded b\nLEFT JOIN trips t USING (distance_quintile)\nGROUP BY ALL\nORDER BY b.distance_quintile",
+          "charts": [
+            {
+              "id": "fare_boxplot",
+              "title": "Fare distribution by trip-distance quintile",
+              "description": "Box = interquartile range (Q1–Q3), line = median, whiskers = 1.5×IQR clamped to the data. Each quintile holds the same number of trips; hover a box for its distance range, extremes and outlier count.",
+              "spec": {
+                "height": 320,
+                "resolve": {
+                  "scale": {
+                    "y": "shared"
+                  }
+                },
+                "layer": [
+                  {
+                    "mark": {
+                      "type": "rule",
+                      "color": "#94a3b8",
+                      "strokeWidth": 1.5
+                    },
+                    "encoding": {
+                      "x": {
+                        "field": "quintile",
+                        "type": "ordinal",
+                        "sort": [
+                          "Q1",
+                          "Q2",
+                          "Q3",
+                          "Q4",
+                          "Q5"
+                        ],
+                        "title": "Trip distance quintile (shortest → longest)"
+                      },
+                      "y": {
+                        "field": "low_whisker",
+                        "type": "quantitative",
+                        "title": "Fare ($)"
+                      },
+                      "y2": {
+                        "field": "high_whisker"
+                      }
+                    }
+                  },
+                  {
+                    "mark": {
+                      "type": "tick",
+                      "color": "#64748b",
+                      "thickness": 1.5,
+                      "size": 60
+                    },
+                    "encoding": {
+                      "x": {
+                        "field": "quintile",
+                        "type": "ordinal",
+                        "sort": [
+                          "Q1",
+                          "Q2",
+                          "Q3",
+                          "Q4",
+                          "Q5"
+                        ]
+                      },
+                      "y": {
+                        "field": "low_whisker",
+                        "type": "quantitative"
+                      }
+                    }
+                  },
+                  {
+                    "mark": {
+                      "type": "tick",
+                      "color": "#64748b",
+                      "thickness": 1.5,
+                      "size": 60
+                    },
+                    "encoding": {
+                      "x": {
+                        "field": "quintile",
+                        "type": "ordinal",
+                        "sort": [
+                          "Q1",
+                          "Q2",
+                          "Q3",
+                          "Q4",
+                          "Q5"
+                        ]
+                      },
+                      "y": {
+                        "field": "high_whisker",
+                        "type": "quantitative"
+                      }
+                    }
+                  },
+                  {
+                    "mark": {
+                      "type": "bar",
+                      "color": "#bfdbfe",
+                      "stroke": "#1e3a8a",
+                      "strokeWidth": 1,
+                      "size": 60
+                    },
+                    "encoding": {
+                      "x": {
+                        "field": "quintile",
+                        "type": "ordinal",
+                        "sort": [
+                          "Q1",
+                          "Q2",
+                          "Q3",
+                          "Q4",
+                          "Q5"
+                        ]
+                      },
+                      "y": {
+                        "field": "q1",
+                        "type": "quantitative"
+                      },
+                      "y2": {
+                        "field": "q3"
+                      },
+                      "tooltip": [
+                        {
+                          "field": "quintile",
+                          "type": "ordinal",
+                          "title": "Quintile"
+                        },
+                        {
+                          "field": "trips",
+                          "type": "quantitative",
+                          "format": ",",
+                          "title": "Trips"
+                        },
+                        {
+                          "field": "distance_min",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Distance min (mi)"
+                        },
+                        {
+                          "field": "distance_max",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Distance max (mi)"
+                        },
+                        {
+                          "field": "fare_min",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Fare min ($)"
+                        },
+                        {
+                          "field": "q1",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Q1 ($)"
+                        },
+                        {
+                          "field": "median",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Median ($)"
+                        },
+                        {
+                          "field": "q3",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Q3 ($)"
+                        },
+                        {
+                          "field": "fare_max",
+                          "type": "quantitative",
+                          "format": ".2f",
+                          "title": "Fare max ($)"
+                        },
+                        {
+                          "field": "outliers",
+                          "type": "quantitative",
+                          "format": ",",
+                          "title": "Outliers (> 1.5×IQR)"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "mark": {
+                      "type": "tick",
+                      "color": "#0f172a",
+                      "thickness": 2,
+                      "size": 60
+                    },
+                    "encoding": {
+                      "x": {
+                        "field": "quintile",
+                        "type": "ordinal",
+                        "sort": [
+                          "Q1",
+                          "Q2",
+                          "Q3",
+                          "Q4",
+                          "Q5"
+                        ]
+                      },
+                      "y": {
+                        "field": "median",
+                        "type": "quantitative"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
         }
       ]
     }

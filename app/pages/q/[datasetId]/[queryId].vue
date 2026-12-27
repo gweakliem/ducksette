@@ -189,13 +189,13 @@ const jsonHref = computed(() => ({
             </span>
           </p>
           <div v-if="query.charts?.length" id="charts" class="mt-4 grid gap-4 lg:grid-cols-2">
-            <ChartView
+            <div
               v-for="(c, i) in query.charts"
               :key="c.id ?? i"
-              :chart="c"
-              :rows="result.rows"
-              :index="i"
-            />
+              :class="{ 'lg:col-span-2': query.charts.length === 1 }"
+            >
+              <ChartView :chart="c" :rows="result.rows" :index="i" />
+            </div>
           </div>
           <div class="mt-2 overflow-x-auto">
             <table class="w-full border-collapse text-xs">

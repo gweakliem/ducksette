@@ -38,9 +38,24 @@ function validateQueries(ds: DatasetConfig): void {
         if (chartIds.has(c.id)) throw new Error(`dataset ${ds.id}/${q.id}: duplicate chart id ${c.id}`)
         chartIds.add(c.id)
       }
-      if (!c.spec || typeof c.spec !== 'object') throw new Error(`dataset ${ds.id}/${q.id}: chart ${c.id ?? i} missing spec object`)
-      if (!c.spec.mark) throw new Error(`dataset ${ds.id}/${q.id}: chart ${c.id ?? i} spec missing mark`)
-      if (!c.spec.encoding || typeof c.spec.encoding !== 'object') throw new Error(`dataset ${ds.id}/${q.id}: chart ${c.id ?? i} spec missing encoding`)
+      const where = `dataset ${ds.id}/${q.id}: chart ${c.id ?? i}`
+      if (!c.spec || typeof c.spec !== 'object') throw new Error(`${where} missing spec object`)
+      const spec = c.spec as { mark?: unknown; encoding?: unknown; layer?: unknown }
+      if (spec.layer !== undefined) {
+        // Layered specs (e.g. a box plot built from rule/tick/bar layers) carry
+        // mark+encoding per layer instead of at the top level.
+        if (!Array.isArray(spec.layer) || spec.layer.length === 0) {
+          throw new Error(`${where} spec layer must be a non-empty array`)
+        }
+        for (const [li, layer] of spec.layer.entries()) {
+          const l = layer as { mark?: unknown; encoding?: unknown } | null
+          if (!l || typeof l !== 'object' || !l.mark) throw new Error(`${where} layer ${li} missing mark`)
+          if (!l.encoding || typeof l.encoding !== 'object') throw new Error(`${where} layer ${li} missing encoding`)
+        }
+      } else {
+        if (!spec.mark) throw new Error(`${where} spec missing mark`)
+        if (!spec.encoding || typeof spec.encoding !== 'object') throw new Error(`${where} spec missing encoding`)
+      }
     }
   }
 }
