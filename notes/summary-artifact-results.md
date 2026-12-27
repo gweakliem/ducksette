@@ -85,6 +85,10 @@ Verified in Chromium:
   load live (rows still 25, total 2,964,624, all three facets) instead of
   erroring.
 - `pnpm typecheck` and `pnpm generate` pass.
+- Live check on `https://eighty-twenty.net/ducksette/` after deploy: table page
+  "rows 1–25 of 2,964,624 · count 13 ms (summary) · page 72 ms (summary) ·
+  facets 28 ms (summary)"; profile "19 columns · 2,964,624 rows · summary
+  artifact 83 ms" (`elapsedMs` 73 in JSON, `source: "summary"`).
 
 ## Caveats
 

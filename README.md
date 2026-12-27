@@ -221,8 +221,8 @@ and attaches it read-only as `summary`; the table page takes its unfiltered coun
 facets and default landing rows (page 1, ≤100 rows, default sort) from it, and the profile
 takes its column stats from it. Filters, other sorts and later pages use live queries; any
 missing or broken summary falls back to live queries, and the JSON/HTML report which path was
-used. For the 3M-row taxi table the profile drops from ~24 s to ~15 ms and the landing table
-page from ~21 s to ~25 ms. See `notes/summary-artifact-results.md`.
+used. For the 3M-row taxi table the profile drops from ~24 s to under 100 ms and the landing
+table page from ~21 s to under 100 ms. See `notes/summary-artifact-results.md`.
 
 ## Visualizations
 
