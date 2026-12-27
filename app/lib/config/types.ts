@@ -37,6 +37,8 @@ export interface LakeConfig {
   alias: string
   /** Public URL of the frozen `.ducklake` catalog file */
   catalog: string
+  /** Optional public URL of the small summary `.duckdb` (instant counts, facets, stats, sample) */
+  summary?: string
 }
 
 export interface TableConfig {

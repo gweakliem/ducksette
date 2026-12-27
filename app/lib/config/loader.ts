@@ -1,5 +1,6 @@
 import raw from '../../../config/datasets.json'
 import type { DatasetConfig, QueryConfig, SiteConfig, TableConfig } from './types'
+import { SUMMARY_ALIAS } from '../summary'
 
 const config = raw as SiteConfig
 
@@ -71,6 +72,9 @@ function validate(c: SiteConfig): void {
         throw new Error(`dataset ${ds.id}: lake alias ${ds.lake.alias} must be a plain SQL identifier`)
       }
       if (!ds.lake.catalog) throw new Error(`dataset ${ds.id}: lake missing catalog URL`)
+      if (ds.lake.summary !== undefined && (typeof ds.lake.summary !== 'string' || !ds.lake.summary)) {
+        throw new Error(`dataset ${ds.id}: lake summary must be a non-empty URL string when present`)
+      }
     }
     const names = new Set<string>()
     for (const t of ds.tables) {
@@ -149,4 +153,38 @@ export async function prepareDataset(
     })
   }
   await pending
+}
+
+const summaries = new WeakMap<object, Map<string, Promise<boolean>>>()
+
+/**
+ * Attach the optional summary `.duckdb` for a dataset under the `summary` alias.
+ * Returns false (and caches the failure for this engine) when no summary is
+ * configured or it cannot be fetched/attached, so callers fall back to live queries.
+ */
+export async function ensureSummary(
+  engine: import('../engine/types').Engine,
+  dataset: DatasetConfig,
+): Promise<boolean> {
+  const url = dataset.lake?.summary
+  if (!url) return false
+  let map = summaries.get(engine)
+  if (!map) {
+    map = new Map()
+    summaries.set(engine, map)
+  }
+  let pending = map.get(dataset.id)
+  if (!pending) {
+    pending = engine
+      .attachSummary(SUMMARY_ALIAS, url)
+      .then(() => true)
+      .catch((err) => {
+        console.warn(
+          `summary artifact unavailable for ${dataset.id}: ${err instanceof Error ? err.message : String(err)}`,
+        )
+        return false
+      })
+    map.set(dataset.id, pending)
+  }
+  return pending
 }

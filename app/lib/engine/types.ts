@@ -29,6 +29,8 @@ export interface Engine {
   registerTable(table: TableHandle): Promise<void>
   /** Attach a read-only frozen DuckLake catalog (`.ducklake`) under an SQL alias. */
   attachLake(alias: string, catalogUrl: string): Promise<void>
+  /** Attach an optional summary DuckDB file (precomputed rollups/facets/sample) under an SQL alias. */
+  attachSummary(alias: string, summaryUrl: string): Promise<void>
   query(sql: string): Promise<QueryResult>
   listTables(): Promise<TableInfo[]>
   describeTable(schema: string, table: string): Promise<ColumnInfo[]>

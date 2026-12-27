@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { getDataset, getTable, prepareDataset, tableSource } from '~/lib/config/loader'
+import { ensureSummary, getDataset, getTable, prepareDataset, tableSource } from '~/lib/config/loader'
+import { summaryColumnStats } from '~/lib/summary'
 
 const route = useRoute()
 const { engine } = useDuckDB()
@@ -17,6 +18,7 @@ const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const error = ref<string | null>(null)
 const rows = ref<Record<string, unknown>[]>([])
 const elapsedMs = ref(0)
+const source = ref<'summary' | 'live'>('live')
 
 const SUMMARY_KEYS = [
   'column_name',
@@ -58,12 +60,34 @@ async function run() {
   try {
     const e = await engine()
     await prepareDataset(e, dataset)
-    const t0 = performance.now()
-    const res = await e.query(`SUMMARIZE SELECT * FROM ${from}`)
-    const ms = performance.now() - t0
+    const hasSummary = await ensureSummary(e, dataset)
+    let loaded: Record<string, unknown>[] | null = null
+    let ms = 0
+    let fromSummary = false
+    if (hasSummary) {
+      try {
+        const t0 = performance.now()
+        const stats = await summaryColumnStats(e, table.name)
+        ms = performance.now() - t0
+        if (stats.length) {
+          loaded = stats
+          fromSummary = true
+        }
+      } catch {
+        loaded = null
+      }
+    }
+    if (!loaded) {
+      const t0 = performance.now()
+      const res = await e.query(`SUMMARIZE SELECT * FROM ${from}`)
+      ms = performance.now() - t0
+      loaded = res.rows
+      fromSummary = false
+    }
     if (id !== runId) return
-    rows.value = res.rows
+    rows.value = loaded
     elapsedMs.value = ms
+    source.value = fromSummary ? 'summary' : 'live'
     status.value = 'ready'
   } catch (err) {
     if (id !== runId) return
@@ -99,7 +123,7 @@ onMounted(() => {
 
       <p v-if="error" class="mt-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">{{ error }}</p>
       <p v-else-if="status !== 'ready'" class="mt-3 text-sm text-slate-500">
-        Running SUMMARIZE… (scans every column of the table; can take tens of seconds over a remote origin)
+        Loading profile… (from the summary artifact when available, otherwise running SUMMARIZE live)
       </p>
 
       <template v-if="status === 'ready'">
@@ -118,6 +142,7 @@ onMounted(() => {
               rowCount: rowCount,
               columnCount: rows.length,
               elapsedMs: Math.round(elapsedMs),
+              source: source,
               columns: rows,
             },
             null,
@@ -127,7 +152,8 @@ onMounted(() => {
 
         <template v-else>
           <p id="summary" class="mt-3 text-sm text-slate-600">
-            {{ rows.length }} columns · {{ rowCount.toLocaleString() }} rows · SUMMARIZE {{ elapsedMs.toFixed(0) }} ms
+            {{ rows.length }} columns · {{ rowCount.toLocaleString() }} rows ·
+            {{ source === 'summary' ? 'summary artifact' : 'SUMMARIZE' }} {{ elapsedMs.toFixed(0) }} ms
           </p>
 
           <div class="mt-3 overflow-x-auto">

@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { getDataset, getTable, prepareDataset, tableSource } from '~/lib/config/loader'
+import { ensureSummary, getDataset, getTable, prepareDataset, tableSource } from '~/lib/config/loader'
 import type { Engine } from '~/lib/engine/types'
+import {
+  SUMMARY_SAMPLE_ROWS,
+  summaryFacets,
+  summaryRowCount,
+  summarySampleRows,
+} from '~/lib/summary'
 import {
   buildFacetSelectedSql,
   buildFacetSql,
@@ -38,14 +44,18 @@ const columns = ref<ColumnMeta[]>([])
 const draft = ref<Filter[]>([])
 const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const error = ref<string | null>(null)
+type Source = 'summary' | 'live'
 const result = ref<{
   columns: ColumnMeta[]
   rows: Record<string, unknown>[]
   total: number
   countMs: number
   rowsMs: number
+  countSource: Source
+  rowsSource: Source
 } | null>(null)
 const facets = ref<FacetResult[]>([])
+const facetsSource = ref<Source | null>(null)
 const facetError = ref<string | null>(null)
 const expandedFacets = ref<Record<string, boolean>>({})
 
@@ -85,16 +95,75 @@ async function run() {
     const e = await engine()
     await prepareDataset(e, dataset)
     const cols = await ensureColumns(e)
-    const { countSql, rowsSql } = buildQueries(from, cols, state.value)
-    const t0 = performance.now()
-    const count = await e.query(countSql)
-    const countMs = performance.now() - t0
-    const total = Number(count.rows[0]?.n ?? 0)
-    const t1 = performance.now()
-    const page = await e.query(rowsSql)
-    const rowsMs = performance.now() - t1
+    const hasSummary = await ensureSummary(e, dataset)
+    const st = state.value
+    const noFilters = st.filters.length === 0
+    const firstCol = cols[0]?.name ?? ''
+    const defaultSort = !st.sort || st.sort === firstCol
+
+    let total: number | null = null
+    let countMs = 0
+    let countSource: Source = 'live'
+    if (hasSummary && noFilters) {
+      try {
+        const t0 = performance.now()
+        const info = await summaryRowCount(e, table.name)
+        if (info) {
+          total = info.rowCount
+          countMs = performance.now() - t0
+          countSource = 'summary'
+        }
+      } catch {
+        // summary unreadable -> live count below
+      }
+    }
+    if (total === null) {
+      const { countSql } = buildQueries(from, cols, st)
+      const t0 = performance.now()
+      const count = await e.query(countSql)
+      countMs = performance.now() - t0
+      total = Number(count.rows[0]?.n ?? 0)
+    }
+
+    let page: { columns: ColumnMeta[]; rows: Record<string, unknown>[] } | null = null
+    let rowsMs = 0
+    let rowsSource: Source = 'live'
+    const landing =
+      hasSummary &&
+      noFilters &&
+      st.page === 1 &&
+      st.pageSize <= SUMMARY_SAMPLE_ROWS &&
+      defaultSort &&
+      st.order === 'asc'
+    if (landing) {
+      try {
+        const t1 = performance.now()
+        const sample = await summarySampleRows(e, table.name, firstCol, st.pageSize)
+        rowsMs = performance.now() - t1
+        page = sample
+        rowsSource = 'summary'
+      } catch {
+        page = null
+      }
+    }
+    if (!page) {
+      const { rowsSql } = buildQueries(from, cols, st)
+      const t1 = performance.now()
+      const res = await e.query(rowsSql)
+      rowsMs = performance.now() - t1
+      page = res
+      rowsSource = 'live'
+    }
     if (id !== runId) return
-    result.value = { columns: page.columns, rows: page.rows, total, countMs, rowsMs }
+    result.value = {
+      columns: page.columns,
+      rows: page.rows,
+      total,
+      countMs,
+      rowsMs,
+      countSource,
+      rowsSource,
+    }
     status.value = 'ready'
   } catch (err) {
     if (id !== runId) return
@@ -103,12 +172,31 @@ async function run() {
   }
 }
 
+async function queryLiveFacet(e: Engine, cols: ColumnMeta[], column: string): Promise<FacetResult> {
+  const t0 = performance.now()
+  const res = await e.query(buildFacetSql(from, cols, state.value, column))
+  const ms = performance.now() - t0
+  let values = res.rows.map((r) => ({ value: r.value, n: Number(r.n) }))
+  const truncated = values.length > FACET_LIMIT
+  if (truncated) values = values.slice(0, FACET_LIMIT)
+  const selected = state.value.filters
+    .filter((f) => f.column === column && f.op === 'eq')
+    .map((f) => f.value)
+  const missing = selected.filter((v) => !values.some((x) => String(x.value) === v))
+  if (missing.length) {
+    const sres = await e.query(buildFacetSelectedSql(from, cols, state.value, column, missing))
+    values = [...sres.rows.map((r) => ({ value: r.value, n: Number(r.n) })), ...values]
+  }
+  return { column, values, ms, truncated }
+}
+
 let facetRunId = 0
 async function runFacets() {
   const id = ++facetRunId
   facetError.value = null
   if (!dataset || !table || !table.facets?.length) {
     facets.value = []
+    facetsSource.value = null
     return
   }
   try {
@@ -118,29 +206,45 @@ async function runFacets() {
     const configured = facetColumns(table.facets, cols)
     if (!configured.length) {
       facets.value = []
+      facetsSource.value = null
       return
+    }
+    const hasSummary = await ensureSummary(e, dataset)
+    if (hasSummary && state.value.filters.length === 0) {
+      try {
+        const t0 = performance.now()
+        const stored = await summaryFacets(e, table.name, configured, cols)
+        const ms = performance.now() - t0
+        const out: FacetResult[] = []
+        let allFromSummary = true
+        for (const column of configured) {
+          const s = stored.get(column)
+          if (s) {
+            out.push({ column, values: s.values, ms, truncated: s.truncated })
+          } else {
+            allFromSummary = false
+            out.push(await queryLiveFacet(e, cols, column))
+          }
+          if (id !== facetRunId) return
+        }
+        if (id !== facetRunId) return
+        facets.value = out
+        facetsSource.value = allFromSummary ? 'summary' : 'live'
+        return
+      } catch {
+        // summary unreadable -> live facet queries below
+      }
     }
     const out: FacetResult[] = []
     for (const column of configured) {
-      const t0 = performance.now()
-      const res = await e.query(buildFacetSql(from, cols, state.value, column))
-      const ms = performance.now() - t0
-      let values = res.rows.map((r) => ({ value: r.value, n: Number(r.n) }))
-      const truncated = values.length > FACET_LIMIT
-      if (truncated) values = values.slice(0, FACET_LIMIT)
-      const selected = state.value.filters
-        .filter((f) => f.column === column && f.op === 'eq')
-        .map((f) => f.value)
-      const missing = selected.filter((v) => !values.some((x) => String(x.value) === v))
-      if (missing.length) {
-        const sres = await e.query(buildFacetSelectedSql(from, cols, state.value, column, missing))
-        values = [...sres.rows.map((r) => ({ value: r.value, n: Number(r.n) })), ...values]
-      }
-      out.push({ column, values, ms, truncated })
+      out.push(await queryLiveFacet(e, cols, column))
       if (id !== facetRunId) return
       facets.value = [...out]
     }
-    if (id === facetRunId) facets.value = out
+    if (id === facetRunId) {
+      facets.value = out
+      facetsSource.value = 'live'
+    }
   } catch (err) {
     if (id !== facetRunId) return
     facetError.value = err instanceof Error ? err.message : String(err)
@@ -241,7 +345,11 @@ function toggleFacetExpanded(column: string) {
   expandedFacets.value[column] = !expandedFacets.value[column]
 }
 
-const facetMs = computed(() => facets.value.reduce((sum, f) => sum + f.ms, 0))
+const facetMs = computed(() =>
+  facetsSource.value === 'summary'
+    ? facets.value.reduce((max, f) => Math.max(max, f.ms), 0)
+    : facets.value.reduce((sum, f) => sum + f.ms, 0),
+)
 
 const expectedFacetCount = computed(() =>
   table ? facetColumns(table.facets, columns.value).length : 0,
@@ -310,6 +418,11 @@ const rangeEnd = computed(() =>
               columns: result.columns,
               rows: result.rows,
               facets: facetsJson,
+              sources: {
+                count: result.countSource,
+                rows: result.rowsSource,
+                facets: facetsSource,
+              },
             },
             null,
             2,
@@ -360,8 +473,9 @@ const rangeEnd = computed(() =>
           <p id="summary">
             <template v-if="result">
               rows {{ rangeStart }}–{{ rangeEnd }} of <strong>{{ result.total.toLocaleString() }}</strong>
-              · count {{ result.countMs.toFixed(0) }} ms · page {{ result.rowsMs.toFixed(0) }} ms
-              <span v-if="facets.length">· facets {{ facetMs.toFixed(0) }} ms</span>
+              <span> · count {{ result.countMs.toFixed(0) }} ms<template v-if="result.countSource === 'summary'"> (summary)</template></span>
+              <span> · page {{ result.rowsMs.toFixed(0) }} ms<template v-if="result.rowsSource === 'summary'"> (summary)</template></span>
+              <span v-if="facets.length"> · facets {{ facetMs.toFixed(0) }} ms<template v-if="facetsSource === 'summary'"> (summary)</template></span>
               <span v-if="status === 'loading'" class="ml-2 text-slate-500">updating…</span>
             </template>
             <template v-else>loading…</template>

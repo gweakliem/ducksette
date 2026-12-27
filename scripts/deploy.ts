@@ -45,7 +45,9 @@ const dataBase = `${publicBase}/${dataPrefix}`
 const outDir = prepare.out
 const parquetDir = join(outDir, 'parquet')
 const lakeDir = join(outDir, 'lake')
+const summaryDir = join(outDir, 'summary')
 const catalogUrl = `${dataBase}/lake/${deploy.dataset}.ducklake`
+const summaryUrl = `${dataBase}/summary/${deploy.dataset}.duckdb`
 
 function step(name: string): () => void {
   const t0 = Date.now()
@@ -62,7 +64,7 @@ function run(cmd: string, args: string[]): void {
 }
 
 async function verifyPublic(): Promise<void> {
-  const targets = [catalogUrl]
+  const targets = [catalogUrl, summaryUrl]
   for (const file of await walkFiles(parquetDir)) {
     targets.push(`${dataBase}/parquet/${relative(parquetDir, file).split(sep).join('/')}`)
   }
@@ -78,7 +80,16 @@ async function verifyPublic(): Promise<void> {
 
 try {
   const donePrepare = step('build Parquet layout')
-  run('uv', ['run', '--project', 'prepare', 'ducksette-prepare', 'build', preparePath, '--no-catalog'])
+  run('uv', [
+    'run',
+    '--project',
+    'prepare',
+    'ducksette-prepare',
+    'build',
+    preparePath,
+    '--no-catalog',
+    '--no-summary',
+  ])
   donePrepare()
 
   const doneParquetUpload = step('upload Parquet to R2')
@@ -104,12 +115,33 @@ try {
   await uploadPath(lakeDir, `${dataPrefix}/lake`, console.log)
   doneCatalogUpload()
 
+  const doneSummary = step('build summary artifact from prepared Parquet')
+  run('uv', [
+    'run',
+    '--project',
+    'prepare',
+    'ducksette-prepare',
+    'summary',
+    preparePath,
+    '--out',
+    outDir,
+  ])
+  doneSummary()
+
+  const doneSummaryUpload = step('upload summary artifact to R2')
+  await uploadPath(summaryDir, `${dataPrefix}/summary`, console.log)
+  doneSummaryUpload()
+
   const doneVerify = step('verify public URLs')
   await verifyPublic()
   doneVerify()
 
   const catalogStat = await stat(join(lakeDir, `${deploy.dataset}.ducklake`))
-  console.log(`\npublished dataset ${deploy.dataset}: catalog ${catalogUrl} (${catalogStat.size} bytes)`)
+  const summaryStat = await stat(join(summaryDir, `${deploy.dataset}.duckdb`))
+  console.log(
+    `\npublished dataset ${deploy.dataset}: catalog ${catalogUrl} (${catalogStat.size} bytes), ` +
+      `summary ${summaryUrl} (${summaryStat.size} bytes)`,
+  )
   if (deploy.site_url) {
     console.log(`SPA: ${deploy.site_url} (built from config/datasets.json and deployed by GitHub Pages on push to main)`)
     console.log('to redeploy the SPA without a new commit: gh workflow run pages.yml')

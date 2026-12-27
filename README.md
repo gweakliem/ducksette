@@ -114,9 +114,11 @@ facets over 3M rows on r2.dev).
 column with `column_name`, `column_type`, `min`, `max`, `approx_unique`, `avg`, `std`, `q25`,
 `q50`, `q75`, `count`, `null_percentage`, plus a summary line (columns, rows, SUMMARIZE ms).
 The profile page has `_format=json` with `{ url, table, rowCount, columnCount, elapsedMs,
-columns }`. The table page links to it next to the table name. On R2 the 3M-row profile takes
-~23–25 s (all 19 columns are read and exact quantiles computed); a pre-aggregated summary or
-sampled profile is the planned fix. See `notes/spike-5-results.md`.
+columns }`. The table page links to it next to the table name. Live SUMMARIZE
+takes ~23–25 s over R2; the profile now reads precomputed `column_stats` from
+the summary artifact (~15 ms) and only falls back to live SUMMARIZE when the
+summary is unavailable. See `notes/spike-5-results.md` and
+`notes/summary-artifact-results.md`.
 
 ## Milestone 6: canned queries
 
@@ -145,14 +147,16 @@ The spec (`config/prepare/nyc-taxi.json`) lists the dataset, `base_url`, output 
 tables: `name`, `input` (Parquet/CSV/JSON path, glob or list), optional `sort_by`,
 `partitions`, `row_group_size` (default 122880) and `compression` (default zstd). `build`
 writes `<out>/parquet/<table>/...` (Hive-style `col=value/part_0.parquet` when partitioned,
-`ORDER BY` on a single thread so row groups are globally sorted) and then
-`<out>/lake/<dataset>.ducklake` with absolute URLs `${base_url}/parquet/...`, verifying row
-counts. Because DuckLake HEADs each file when it is added, publish the Parquet first (or use
-`--base-url http://localhost:8787/prepared` with `pnpm serve:data`); `ducksette-prepare
-catalog` rebuilds only the catalog after upload or a `base_url` change.
-`pnpm upload:data <dir> <prefix>` now uploads a directory recursively. The demo dataset is
-now built this way: sorted by `tpep_pickup_datetime`, partitioned by `payment_type`, catalog
-at `.../prepared/lake/nyc-taxi.ducklake`. See `notes/prepare-results.md`.
+`ORDER BY` on a single thread so row groups are globally sorted), then the summary artifact
+(`<out>/summary/<dataset>.duckdb`), then `<out>/lake/<dataset>.ducklake` with absolute URLs
+`${base_url}/parquet/...`, verifying row counts. Because DuckLake HEADs each file when it is
+added, publish the Parquet first (or use `--base-url http://localhost:8787/prepared` with
+`pnpm serve:data`); `ducksette-prepare catalog` rebuilds only the catalog after upload or a
+`base_url` change, and `ducksette-prepare summary` (or `pnpm prepare:summary`) rebuilds only
+the summary artifact from Parquet already written. `pnpm upload:data <dir> <prefix>` now
+uploads a directory recursively. The demo dataset is now built this way: sorted by
+`tpep_pickup_datetime`, partitioned by `payment_type`, catalog at
+`.../prepared/lake/nyc-taxi.ducklake`. See `notes/prepare-results.md`.
 
 ## Milestone 8: deploy
 
@@ -165,8 +169,9 @@ git push origin main # SPA: GitHub Actions runs pnpm generate with NUXT_APP_BASE
 ```
 
 `config/deploy/<dataset>.json` (`{ dataset, prepare, data_prefix, site_url }`) drives
-`scripts/deploy.ts`, which shells out to `ducksette-prepare`, uploads with `scripts/lib/r2.ts`
-and HEAD-checks every public URL. `.github/workflows/pages.yml` builds the SPA on push to
+`scripts/deploy.ts`, which shells out to `ducksette-prepare`, uploads Parquet, catalog and
+the summary artifact with `scripts/lib/r2.ts`, and HEAD-checks every public URL (including
+`<dataBase>/summary/<dataset>.duckdb`). `.github/workflows/pages.yml` builds the SPA on push to
 `main` (or `gh workflow run pages.yml`) and deploys `.output/public` with
 `actions/deploy-pages`. `nuxt.config.ts` sets `app.baseURL` from `NUXT_APP_BASE_URL` (default
 `/`) for project-path hosting.
@@ -204,6 +209,21 @@ Chart validation now accepts layered specs (`layer` array, `mark`+`encoding` per
 and a query with a single chart spans both chart columns. See
 `notes/box-plot-results.md`.
 
+## Milestone 11: summary artifact
+
+`ducksette-prepare summary` (also part of `pnpm deploy`) builds a small
+`<out>/summary/<dataset>.duckdb` from the prepared Parquet: `tables` (row/column counts),
+`column_stats` (same columns as `SUMMARIZE`), `facets` (top-50 non-NULL counts for every
+column with ≤500 distinct values, unfiltered), and `sample_<table>` (first 100 rows ordered
+by the table's first column, with an internal ordering column). `config/datasets.json` points
+at it with the optional `lake.summary` URL. The SPA fetches it once with `registerFileBuffer`
+and attaches it read-only as `summary`; the table page takes its unfiltered count, unfiltered
+facets and default landing rows (page 1, ≤100 rows, default sort) from it, and the profile
+takes its column stats from it. Filters, other sorts and later pages use live queries; any
+missing or broken summary falls back to live queries, and the JSON/HTML report which path was
+used. For the 3M-row taxi table the profile drops from ~24 s to ~15 ms and the landing table
+page from ~21 s to ~25 ms. See `notes/summary-artifact-results.md`.
+
 ## Visualizations
 
 Canned queries can carry `charts`: a list of `{ id, title, description, spec }` where `spec`
@@ -229,6 +249,7 @@ app/
   pages/sql/[datasetId].vue                ad-hoc read-only SQL editor (+ schema sidebar, JSON)
   components/ChartView.vue                 lazy Vega-Lite chart renderer (vega-embed)
   lib/sql.ts                       read-only SQL guard, row cap, default LIMIT
+  lib/summary.ts                   summary artifact queries (tables, column_stats, facets, sample)
   lib/table.ts                     URL state parse/serialize, SQL builder, cell formatting
   lib/query.ts                     canned-query param resolution and SQL literal substitution
   lib/charts.ts                    chart spec preparation for rendering / JSON
@@ -277,3 +298,4 @@ pnpm generate       # static output in .output/public
 - The SQL editor is a read-only, URL-addressed page (`/sql/<dataset>?sql=...`) on the same engine rather than a notebook-style workbench (the design's "publishing target, not authoring end" line): a single statement per query, enforced by `checkReadOnlySql` (allowed leading verbs, forbidden write/DDL/IO keywords, masked literals/comments); the URL stores the raw statement so reload/share reproduces the result, and submitting the dataset's starter query omits `sql=` to keep the URL clean. Results are materialised in Wasm memory, so the page caps HTML at 500 rows, returns all rows in JSON, and hints at `LIMIT`; it is a light guard, not a SQL sandbox. `prepareDataset` memoises the in-flight promise so the query and schema sidebar share one lake attach.
 - Prepare is a separate Python/uv package (`prepare/`) pinned to `duckdb==1.5.4`, driven by a JSON spec rather than CLI flags per table; `build` does layout + catalog, and `catalog` rebuilds just the catalog because DuckLake checks each file URL with an HTTP HEAD when adding it. Partitioned tables get their schema from the input `DESCRIBE` (including partition columns) and files are added with `hive_partitioning := true`. `COPY` runs single-threaded so `ORDER BY` yields globally sorted row groups. The demo dataset's catalog now points at the prepared layout under `prepared/` on R2.
 - Deploy is split by what needs credentials: data publishing is a local command (`pnpm deploy`, R2 keys from `.env`) and the SPA is built and deployed by GitHub Actions on push to `main`, with no R2 secrets in CI. Data is published before the SPA so the catalog URL in `config/datasets.json` exists when the build goes live. The SPA uses `app.baseURL` from `NUXT_APP_BASE_URL` (`/ducksette/` on Pages) and relies on GitHub Pages serving the SPA-shell `404.html` for deep links; the R2 bucket CORS list names the production origin explicitly.
+- The summary artifact is a plain DuckDB file (`summary/<dataset>.duckdb`) attached read-only in Wasm, not a second DuckLake: it is a tiny precomputed snapshot of the prepared Parquet, so it is fetched once into Wasm memory (`registerFileBuffer`) rather than range-read. It covers only unfiltered access (count, facets, profile stats, the default first 100 rows); filtered or re-sorted views always go live, and the SPA reports the source per part in HTML and `_format=json`. The stored sample uses an internal `__summary_order` column so page sizes take a stable prefix; ties in the first-column sort remain arbitrary (as they are in live pagination), and a changed dataset requires rebuilding and re-uploading the summary (`pnpm deploy` does both). Facet values are stored as VARCHAR and coerced via the Arrow column type on read; summary facets cover all columns with ≤500 distinct values, not just configured facets.

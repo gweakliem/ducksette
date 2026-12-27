@@ -134,6 +134,20 @@ export class WasmEngine implements Engine {
     this.bootTimings.attachLakeMs = performance.now() - t1
   }
 
+  async attachSummary(alias: string, summaryUrl: string): Promise<void> {
+    if (!this.db || !this.conn) throw new Error('engine not initialised')
+    const t0 = performance.now()
+    // The summary artifact is tiny (hundreds of KB), so fetch it once into the
+    // Wasm virtual FS instead of issuing HTTP range reads for it.
+    const res = await fetch(summaryUrl)
+    if (!res.ok) throw new Error(`summary ${summaryUrl}: HTTP ${res.status}`)
+    const data = new Uint8Array(await res.arrayBuffer())
+    const file = `summary-${alias}.duckdb`
+    await this.db.registerFileBuffer(file, data)
+    await this.conn.query(`ATTACH IF NOT EXISTS '${file}' AS ${quoteIdent(alias)} (READ_ONLY)`)
+    this.bootTimings.attachSummaryMs = performance.now() - t0
+  }
+
   async query(sql: string): Promise<QueryResult> {
     if (!this.conn) throw new Error('engine not initialised')
     const t0 = performance.now()
