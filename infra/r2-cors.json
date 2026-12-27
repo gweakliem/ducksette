@@ -1,7 +1,7 @@
 {
   "rules": [
     {
-      "AllowedOrigins": ["http://localhost:3000", "http://localhost:4173"],
+      "AllowedOrigins": ["http://localhost:3000", "http://localhost:4173", "https://gweakliem.github.io", "https://eighty-twenty.net"],
       "AllowedMethods": ["GET", "HEAD"],
       "AllowedHeaders": ["Range", "If-Match", "If-None-Match"],
       "ExposeHeaders": ["Content-Range", "Content-Length", "Accept-Ranges", "ETag"],

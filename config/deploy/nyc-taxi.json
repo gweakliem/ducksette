@@ -1,0 +1,6 @@
+{
+  "dataset": "nyc-taxi",
+  "prepare": "config/prepare/nyc-taxi.json",
+  "data_prefix": "prepared",
+  "site_url": "https://eighty-twenty.net/ducksette/"
+}
