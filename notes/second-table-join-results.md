@@ -67,7 +67,13 @@ table exactly. The borough labels come straight from the lookup (`Unknown`, `N/A
 - Local browser: zones page `rows 1–25 of 265 · count 10 ms (summary) · page 67 ms
   (summary) · facets 23 ms (summary)`; profile summary; joined query chart rendered
   (16 paths, 8 boroughs); filtered zones and page 2 live.
-- Live check after Pages deploy: fill in once the push completes.
+- Pages run `52055596060` (head `d9fbe6e`) succeeded (build 21 s, deploy 15 s).
+- Live: `/d/nyc-taxi/taxi_zones` `rows 1–25 of 265 · count 12 ms (summary) · page 58 ms
+  (summary) · facets 27 ms (summary)`; page 2 JSON `total: 265`, sources
+  `{count: summary, rows: live, facets: summary}`, first IDs `[26, 27, 28]`.
+- Live join query `/q/nyc-taxi/trips_by_borough`: `8 rows` in 21,029 ms cold and 2,143 ms
+  warm; JSON `elapsedMs: 2247`; chart SVG 16 paths with all 8 borough labels (Manhattan
+  2,646,948, Queens 273,128, ...); values match the local cross-check.
 
 ## Note on scope
 
